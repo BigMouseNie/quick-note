@@ -1,0 +1,17 @@
+# Local notes and settings (including subfolder builds)
+Workspace/
+.QuickNote-*/
+QuickNote.ini
+*.txt
+!requirements.txt
+# Local builds and private archives
+/.local/
+/artifacts/
+bin/
+obj/
+*.exe
+*.pdb
+*.log
+*.tmp
+.vs/
+*.user
