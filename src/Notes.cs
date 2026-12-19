@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Windows;
+using System.Windows.Controls;
 
 namespace QuickNoteDesktop
 {
@@ -81,25 +82,99 @@ namespace QuickNoteDesktop
             }
         }
 
+        bool closeDrawerOnCancel;
+        bool CreatingNote { get { return Get<StackPanel>("newBar").Visibility == Visibility.Visible; } }
+
+        string SuggestedName()
+        {
+            string stem = "未命名";
+            int i = 1;
+            while (File.Exists(PathOf(stem + ".txt")) || Directory.Exists(PathOf(stem + ".txt")))
+                stem = "未命名 " + (++i);
+            return stem;
+        }
+
+        void BeginNewNote()
+        {
+            var field = Get<TextBox>("newName");
+            if (CreatingNote) { field.Focus(); return; }
+            closeDrawerOnCancel = !open;
+            if (!open) SetDrawerOpen(true);
+            CancelRename();
+            Get<DockPanel>("browseBar").Visibility = Visibility.Collapsed;
+            Get<StackPanel>("newBar").Visibility = Visibility.Visible;
+            field.Text = SuggestedName();
+            NewTip(null);
+            field.Focus();
+            field.SelectAll();
+        }
+
+        void NewTip(string error)
+        {
+            var tip = LabelByName("newTip");
+            tip.Text = error ?? "按 Enter 创建，Esc 取消";
+            tip.SetResourceReference(TextBlock.ForegroundProperty, error == null ? "Muted" : "Accent");
+        }
+
+        void EndNewNote()
+        {
+            Get<StackPanel>("newBar").Visibility = Visibility.Collapsed;
+            Get<DockPanel>("browseBar").Visibility = Visibility.Visible;
+        }
+
+        void CancelNewNote()
+        {
+            if (closeDrawerOnCancel) SetDrawerOpen(false);
+            else { EndNewNote(); search.Focus(); }
+        }
+
+        void ConfirmNewNote()
+        {
+            if (!CreatingNote) return;
+            var field = Get<TextBox>("newName");
+            string stem = field.Text.Trim();
+            if (stem.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
+                stem = stem.Substring(0, stem.Length - 4).Trim();
+            if (stem.Length == 0 || stem.EndsWith(".") || stem.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                System.Text.RegularExpressions.Regex.IsMatch(stem.Split('.')[0].TrimEnd().ToUpperInvariant(),
+                    @"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]|CONIN\$|CONOUT\$)$"))
+            {
+                NewTip("请输入有效的笔记名称");
+                field.Focus();
+                return;
+            }
+            if (PathOf(stem + ".txt").Length >= 260)
+            {
+                NewTip("名称过长，请缩短后再试");
+                field.Focus();
+                return;
+            }
+            CreateNote(stem + ".txt");
+        }
+
+        // Startup and deletion of the last note still need a usable blank editor.
         void NewNote()
         {
-            if (!Save())
-                return;
+            CreateNote(SuggestedName() + ".txt");
+        }
+
+        void CreateNote(string file)
+        {
+            if (!Save()) return;
             try
             {
-                string n = "未命名.txt";
-                int i = 1;
-                while (File.Exists(PathOf(n)))
-                    n = "未命名 " + (++i) + ".txt";
-                using (File.Open(PathOf(n), FileMode.CreateNew))
-                {
-                }
-
-                LoadNote(n);
+                using (File.Open(PathOf(file), FileMode.CreateNew)) { }
+                cycle = null;
+                LoadNote(file);
             }
             catch (Exception ex)
             {
-                Error(ex.Message);
+                if (CreatingNote && (File.Exists(PathOf(file)) || Directory.Exists(PathOf(file))))
+                {
+                    NewTip("已有同名笔记，请换个名称");
+                    Get<TextBox>("newName").Focus();
+                }
+                else Error(ex.Message);
             }
         }
 

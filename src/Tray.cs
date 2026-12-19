@@ -4,6 +4,7 @@ namespace QuickNoteDesktop
 {
     internal sealed partial class QuickNote
     {
+        Forms.ToolStripMenuItem showMenu;
         System.Drawing.Icon trayIcon;
         System.Drawing.Icon LoadTrayIcon()
         {
@@ -29,23 +30,24 @@ namespace QuickNoteDesktop
                     Show();
             };
             var ctx = new Forms.ContextMenuStrip();
-            ctx.Items.Add("显示笔记", null, delegate
+            showMenu = new Forms.ToolStripMenuItem("显示笔记", null, delegate
             {
                 Show();
             });
+            ctx.Items.Add(showMenu);
+            ctx.Items.Add("设置", null, delegate { OpenTraySettings(); });
             passMenu = new Forms.ToolStripMenuItem("开启鼠标穿透");
             passMenu.Click += delegate { TogglePassMode(); };
             ctx.Items.Add(passMenu);
             ctx.Items.Add(miniMenu);
             ctx.Items.Add("退出", null, delegate
             {
-                exit = true;
-                window.Close();
+                Quit();
             });
             tray.ContextMenuStrip = ctx;
             tray.Visible = true;
-            if (!RegisterShortcut(modifiers, key))
-                Error("全局快捷键被占用，请点击齿轮重新设置。");
+            if (!RegisterShortcut(modifiers, key) && !startHidden)
+                Error("全局快捷键被占用，请从托盘打开设置修改快捷键。");
             RegisterPassKey();
         }
 

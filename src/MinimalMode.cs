@@ -12,7 +12,7 @@ namespace QuickNoteDesktop
 
         void BindMinimalMode()
         {
-            Click("enterMinimal", ToggleMinimal);
+            Click("enterMinimal", () => { CloseSettings(); if (!minimal) ToggleMinimal(); });
             Get<Border>("miniGrip").MouseLeftButtonDown += delegate
             {
                 if (minimal && !passing) window.DragMove();
@@ -21,7 +21,7 @@ namespace QuickNoteDesktop
             miniMenu.Click += delegate { ToggleMinimal(); };
             window.PreviewMouseLeftButtonDown += (s, e) =>
             {
-                if (!minimal || passing || open || Keyboard.Modifiers != ModifierKeys.Alt) return;
+                if (!minimal || passing || open || SettingsOpen || Keyboard.Modifiers != ModifierKeys.Alt) return;
                 e.Handled = true;
                 window.DragMove();
             };
@@ -32,25 +32,33 @@ namespace QuickNoteDesktop
             string message = LabelByName("status").Text;
             if (message.StartsWith("✓") || (message == "待保存" && CheckByName("auto").IsChecked == true))
                 message = "";
-            bool visible = minimal && !string.IsNullOrEmpty(message);
-            Get<RowDefinition>("footerRow").Height = new GridLength(!minimal ? 24 : visible ? 21 : 0);
+            bool compact = minimal;
+            bool visible = compact && !string.IsNullOrEmpty(message);
+            Get<RowDefinition>("footerRow").Height = new GridLength(!compact ? 24 : visible ? 21 : 0);
             Get<Border>("miniAlert").Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
             LabelByName("miniMessage").Text = message;
         }
 
+        void UpdateChrome()
+        {
+            bool compact = minimal;
+            Get<RowDefinition>("titleRow").Height = new GridLength(compact ? 16 : 34);
+            Get<Border>("miniGrip").Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+            Get<Border>("normalHeader").Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+            Get<Border>("editorFooter").Visibility = !minimal ? Visibility.Visible : Visibility.Collapsed;
+            ButtonByName("enterMinimal").Content = minimal ? "返回极简模式" : "进入极简模式";
+            UpdateMiniAlert();
+        }
+
         void ToggleMinimal()
         {
-            if (!window.IsEnabled) return;
+            if (SettingsOpen || !window.IsEnabled) return;
             if (!window.IsVisible || window.WindowState == WindowState.Minimized) Show();
             if (!passing) SetDrawerOpen(false);
             minimal = !minimal;
-            Get<RowDefinition>("titleRow").Height = new GridLength(minimal ? 16 : 34);
-            Get<Border>("miniGrip").Visibility = minimal ? Visibility.Visible : Visibility.Collapsed;
-            var chrome = minimal ? Visibility.Collapsed : Visibility.Visible;
-            Get<Border>("normalHeader").Visibility = chrome;
-            Get<Border>("editorFooter").Visibility = chrome;
             miniMenu.Checked = minimal;
-            UpdateMiniAlert();
+            UpdateChrome();
+            SaveSettings();
             LayoutDrawer(false);
             QueueLineNumbers();
             if (!passing) editor.Focus();

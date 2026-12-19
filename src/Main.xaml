@@ -265,7 +265,7 @@
                         </Popup>
                     </Grid>
                     <ControlTemplate.Triggers>
-                        <Trigger Property="Tag" Value="font">
+                        <Trigger Property="Tag" Value="plain">
                             <Setter TargetName="swatch" Property="Visibility" Value="Collapsed" />
                             <Setter TargetName="selected" Property="Margin" Value="10,0,28,0" />
                         </Trigger>
@@ -300,7 +300,7 @@
             <Setter Property="Foreground" Value="{DynamicResource Ink}" />
             <Setter Property="FontSize" Value="17" />
             <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Margin" Value="0,0,0,14" />
+            <Setter Property="Margin" Value="0,0,0,8" />
         </Style>
         <Style x:Key="SettingTip" TargetType="TextBlock">
             <Setter Property="TextWrapping" Value="Wrap" />
@@ -309,7 +309,7 @@
         </Style>
         <Style x:Key="SettingRule" TargetType="Border">
             <Setter Property="Height" Value="1" />
-            <Setter Property="Margin" Value="0,12" />
+            <Setter Property="Margin" Value="0,7" />
             <Setter Property="Background" Value="{DynamicResource Rule}" />
         </Style>
         <Style x:Key="Category" TargetType="RadioButton">
@@ -356,31 +356,35 @@
             </Border>
             <Border x:Name="normalHeader" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Rule}">
                 <DockPanel x:Name="header" Background="Transparent" Margin="3,0,3,3">
-                    <Button x:Name="back" Visibility="Collapsed" Style="{StaticResource HeaderAction}" Content="&#xE72B;" ToolTip="返回笔记  Esc" AutomationProperties.Name="返回笔记" />
-                    <Button x:Name="menu" Style="{StaticResource HeaderAction}" ToolTip="笔记管理  Ctrl+B" AutomationProperties.Name="笔记管理">
-                        <Grid Width="16" Height="14">
-                            <Rectangle Margin="0.6" RadiusX="2" RadiusY="2" StrokeThickness="1.25" Stroke="{Binding Foreground,ElementName=menu}" />
-                            <Path Data="M 5.8,1 L 5.8,13" StrokeThickness="1.2" Stroke="{Binding Foreground,ElementName=menu}" />
-                        </Grid>
-                    </Button>
-                    <Button DockPanel.Dock="Right" x:Name="hide" Style="{StaticResource HeaderAction}" Content="" FontSize="13" ToolTip="隐藏  Esc" AutomationProperties.Name="隐藏" />
-                    <Button DockPanel.Dock="Right" x:Name="settings" Style="{StaticResource HeaderAction}" Content="" FontSize="16" ToolTip="设置" AutomationProperties.Name="设置" />
-                    <Button DockPanel.Dock="Right" x:Name="pin" Style="{StaticResource HeaderAction}" AutomationProperties.Name="窗口置顶">
-                        <Grid Width="16" Height="16" RenderTransformOrigin="0.5,0.5">
-                            <Grid.RenderTransform>
-                                <RotateTransform Angle="40" />
-                            </Grid.RenderTransform>
-                            <Path x:Name="pinHead" Data="M4,1 H12 L11,2 V7 L13.5,9.5 V10 H2.5 V9.5 L5,7 V2 Z" Stroke="{Binding Foreground,ElementName=pin}" StrokeThickness="1.25" StrokeLineJoin="Round" />
-                            <Path Data="M8,10 V15.5" Stroke="{Binding Foreground,ElementName=pin}" StrokeThickness="1.4" StrokeEndLineCap="Round" />
-                        </Grid>
-                    </Button>
+                    <StackPanel x:Name="leftActions" Orientation="Horizontal">
+                        <Button x:Name="menu" Style="{StaticResource HeaderAction}" ToolTip="笔记管理  Ctrl+B" AutomationProperties.Name="笔记管理">
+                            <Grid Width="16" Height="14">
+                                <Rectangle Margin="0.6" RadiusX="2" RadiusY="2" StrokeThickness="1.25" Stroke="{Binding Foreground,ElementName=menu}" />
+                                <Path Data="M 5.8,1 L 5.8,13" StrokeThickness="1.2" Stroke="{Binding Foreground,ElementName=menu}" />
+                            </Grid>
+                        </Button>
+                    </StackPanel>
+                    <StackPanel x:Name="rightActions" DockPanel.Dock="Right" Orientation="Horizontal">
+                        <Button x:Name="minimize" Style="{StaticResource HeaderAction}" Content="&#xE921;" FontSize="12" ToolTip="最小化" AutomationProperties.Name="最小化" />
+                        <Button x:Name="maximize" Style="{StaticResource HeaderAction}" Content="&#xE922;" FontSize="12" ToolTip="最大化" AutomationProperties.Name="最大化" />
+                        <Button x:Name="hide" Style="{StaticResource HeaderAction}" Content="" FontSize="13" ToolTip="关闭到托盘  Esc" AutomationProperties.Name="关闭到托盘" />
+                        <Button x:Name="settings" Style="{StaticResource HeaderAction}" Content="" FontSize="16" ToolTip="设置" AutomationProperties.Name="设置" />
+                        <Button x:Name="pin" Style="{StaticResource HeaderAction}" AutomationProperties.Name="窗口置顶">
+                            <Grid Width="16" Height="16" RenderTransformOrigin="0.5,0.5">
+                                <Grid.RenderTransform>
+                                    <RotateTransform Angle="40" />
+                                </Grid.RenderTransform>
+                                <Path x:Name="pinHead" Data="M4,1 H12 L11,2 V7 L13.5,9.5 V10 H2.5 V9.5 L5,7 V2 Z" Stroke="{Binding Foreground,ElementName=pin}" StrokeThickness="1.25" StrokeLineJoin="Round" />
+                                <Path Data="M8,10 V15.5" Stroke="{Binding Foreground,ElementName=pin}" StrokeThickness="1.4" StrokeEndLineCap="Round" />
+                            </Grid>
+                        </Button>
+                        <Button x:Name="pass" Style="{StaticResource HeaderAction}" AutomationProperties.Name="鼠标穿透" ToolTip="鼠标穿透">
+                            <Path Data="M2,1 L15,7 L9,8.5 L7,15 Z M10,10 L15,15" Width="16" Height="16"
+                                  Stroke="{Binding Foreground,ElementName=pass}" StrokeThickness="1.4" StrokeLineJoin="Round" StrokeEndLineCap="Round" />
+                        </Button>
+                    </StackPanel>
                     <TextBlock DockPanel.Dock="Right" x:Name="passHint" Visibility="Collapsed" VerticalAlignment="Center"
                                FontSize="12" Foreground="{DynamicResource Accent}" />
-                    <Button DockPanel.Dock="Right" x:Name="pass" Style="{StaticResource HeaderAction}" AutomationProperties.Name="鼠标穿透" ToolTip="鼠标穿透">
-                        <Path Data="M2,1 L15,7 L9,8.5 L7,15 Z M10,10 L15,15" Width="16" Height="16"
-                              Stroke="{Binding Foreground,ElementName=pass}" StrokeThickness="1.4" StrokeLineJoin="Round" StrokeEndLineCap="Round" />
-                    </Button>
-                    <TextBlock x:Name="settingsTitle" Visibility="Collapsed" Text="设置" VerticalAlignment="Center" Margin="6,0" FontWeight="SemiBold" />
                     <TextBlock x:Name="title" VerticalAlignment="Center" Margin="6,0" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                 </DockPanel>
             </Border>
@@ -422,7 +426,16 @@
                         <TranslateTransform X="-232" />
                     </Border.RenderTransform>
                     <DockPanel>
-                        <DockPanel DockPanel.Dock="Top"><DockPanel x:Name="drawerTitle" DockPanel.Dock="Top" Margin="3,0,0,9">
+                        <StackPanel x:Name="newBar" DockPanel.Dock="Top" Visibility="Collapsed" Margin="0,0,0,4">
+                            <TextBlock x:Name="newHeading" Text="新建笔记" FontWeight="SemiBold" Margin="3,0,0,9" />
+                            <DockPanel>
+                                <Button x:Name="cancelNew" DockPanel.Dock="Right" Style="{StaticResource HeaderAction}" Content="&#xE711;" Width="26" FontSize="12" ToolTip="取消  Esc" AutomationProperties.Name="取消新建" />
+                                <Button x:Name="confirmNew" DockPanel.Dock="Right" Style="{StaticResource HeaderAction}" Content="&#xE73E;" Width="28" Foreground="{DynamicResource Accent}" ToolTip="创建  Enter" AutomationProperties.Name="确认新建" />
+                                <TextBox x:Name="newName" Padding="6,4" FontSize="13" VerticalContentAlignment="Center" ToolTip="输入笔记名称，按回车创建" AutomationProperties.Name="笔记名称" />
+                            </DockPanel>
+                            <TextBlock x:Name="newTip" Text="按 Enter 创建，Esc 取消" FontSize="12" Margin="3,3,0,2" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <DockPanel x:Name="browseBar" DockPanel.Dock="Top"><DockPanel x:Name="drawerTitle" DockPanel.Dock="Top" Margin="3,0,0,9">
                             <Button DockPanel.Dock="Right" x:Name="add" Content="＋ 新建" FontSize="12" FontWeight="SemiBold" Background="{DynamicResource Accent}" Foreground="{DynamicResource OnAccent}" Padding="9,4" ToolTip="新建笔记  Ctrl+N" />
                             <TextBlock x:Name="hint" FontSize="14" VerticalAlignment="Center" FontWeight="SemiBold" Text="本地笔记" />
                         </DockPanel>
@@ -488,98 +501,6 @@
                     </DockPanel>
                 </Border>
             </Grid>
-            <DockPanel x:Name="settingsLayout" Grid.Row="1" Visibility="Collapsed" Background="{DynamicResource Paper}">
-                <Border x:Name="navRail" Background="{DynamicResource Soft}" BorderBrush="{DynamicResource Rule}">
-                    <UniformGrid x:Name="categories" VerticalAlignment="Top" Columns="1">
-                        <RadioButton x:Name="navLook" Content="外观" Tag="&#xE790;" Style="{StaticResource Category}" IsChecked="True" />
-                        <RadioButton x:Name="navEdit" Content="编辑" Tag="&#xE70F;" Style="{StaticResource Category}" />
-                        <RadioButton x:Name="navWindow" Content="窗口" Tag="&#xE7F4;" Style="{StaticResource Category}" />
-                    </UniformGrid>
-                </Border>
-                <ScrollViewer x:Name="prefs" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <Grid MaxWidth="640" VerticalAlignment="Top">
-                        <StackPanel x:Name="pageLook">
-                            <TextBlock Style="{StaticResource SectionHeading}" Text="外观" />
-                            <DockPanel>
-                                <TextBlock Style="{StaticResource PreferenceLabel}" Text="界面风格" />
-                                <ComboBox x:Name="themes" HorizontalAlignment="Right" Style="{StaticResource Picker}" />
-                            </DockPanel>
-                            <Border Style="{StaticResource SettingRule}" />
-                            <DockPanel>
-                                <TextBlock x:Name="fontLabel" Text="正文字体" VerticalAlignment="Center" />
-                                <Button x:Name="importFont" DockPanel.Dock="Right" Padding="9,4" Margin="8,0,0,0"
-                                        ToolTip="从本地导入 TTF 或 OTF 字体" Background="{DynamicResource Tint}" Foreground="{DynamicResource Accent}" />
-                                <ComboBox x:Name="fontPicker" Tag="font" HorizontalAlignment="Right" Style="{StaticResource Picker}"
-                                          ToolTip="{Binding SelectedItem, RelativeSource={RelativeSource Self}}" />
-                            </DockPanel>
-                            <DockPanel Margin="0,16,0,0">
-                                <TextBlock Style="{StaticResource PreferenceLabel}" Text="字体大小" />
-                                <TextBlock x:Name="pixels" DockPanel.Dock="Right" Width="52" TextAlignment="Right" />
-                                <Slider x:Name="font" Minimum="11" Maximum="36" IsSnapToTickEnabled="True" />
-                            </DockPanel>
-                            <Border Margin="0,14,0,0" Background="{DynamicResource Soft}" CornerRadius="7" Padding="14,12" BorderBrush="{DynamicResource Rule}" BorderThickness="1">
-                                <StackPanel>
-                                    <TextBlock Text="正文预览" Style="{StaticResource SettingTip}" Margin="0,0,0,7" />
-                                    <TextBlock x:Name="fontPreview" Text="随手记下一个想法。  Aa 123" TextWrapping="Wrap" />
-                                </StackPanel>
-                            </Border>
-                            <Border Style="{StaticResource SettingRule}" />
-                            <DockPanel>
-                                <TextBlock Style="{StaticResource PreferenceLabel}" Text="背景不透明度" />
-                                <TextBlock x:Name="percent" DockPanel.Dock="Right" Width="52" TextAlignment="Right" />
-                                <Slider x:Name="opacity" Minimum="0" Maximum="100" IsSnapToTickEnabled="True" />
-                            </DockPanel>
-                            <TextBlock Style="{StaticResource SettingTip}" Margin="0,7,0,0" Text="仅改变笔记背景，文字保持清晰。" />
-                        </StackPanel>
-                        <StackPanel x:Name="pageEdit" Visibility="Collapsed">
-                            <TextBlock Style="{StaticResource SectionHeading}" Text="编辑" />
-                            <CheckBox x:Name="numbers" Content="显示行号" />
-                            <Border Style="{StaticResource SettingRule}" />
-                            <CheckBox x:Name="wrap" Content="自动换行" />
-                            <TextBlock Style="{StaticResource SettingTip}" Text="关闭后，可用底部滚动条或 Shift + 滚轮左右查看长行。" />
-                            <Border Style="{StaticResource SettingRule}" />
-                            <CheckBox x:Name="auto" Content="自动保存" />
-                            <TextBlock Style="{StaticResource SettingTip}" Text="停止输入后自动保存到本地。" />
-                            <Border Style="{StaticResource SettingRule}" />
-                            <DockPanel>
-                                <Button x:Name="dir" DockPanel.Dock="Right" Padding="9,4" VerticalAlignment="Center" Background="{DynamicResource Tint}" Foreground="{DynamicResource Accent}" Content="打开目录 ↗" />
-                                <StackPanel Margin="0,0,12,0">
-                                    <TextBlock Text="工作目录" />
-                                    <TextBlock x:Name="location" FontSize="12" Margin="0,5,0,0" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
-                            </DockPanel>
-                        </StackPanel>
-                        <StackPanel x:Name="pageWindow" Visibility="Collapsed">
-                            <TextBlock Style="{StaticResource SectionHeading}" Text="窗口" />
-                            <DockPanel>
-                                <TextBlock x:Name="keyLabel" VerticalAlignment="Center" Text="全局快捷键" />
-                                <Button x:Name="hot" HorizontalAlignment="Right" Foreground="{DynamicResource Accent}" Background="{DynamicResource Tint}" ToolTip="点击后按新组合键" />
-                            </DockPanel>
-                            <Border Style="{StaticResource SettingRule}" />
-                            <CheckBox x:Name="top" Content="默认置顶" />
-                            <Border Style="{StaticResource SettingRule}" />
-                            <DockPanel>
-                                <Button x:Name="enterMinimal" DockPanel.Dock="Right" Content="进入极简模式" Padding="8,4" Background="{DynamicResource Tint}" Foreground="{DynamicResource Accent}" />
-                                <TextBlock Text="极简模式" VerticalAlignment="Center" />
-                            </DockPanel>
-                            <TextBlock Style="{StaticResource SettingTip}" Margin="0,5,0,0" Text="拖动顶部横条移动窗口。右键托盘图标可退出极简模式。" />
-                            <Border Style="{StaticResource SettingRule}" />
-                            <CheckBox x:Name="overrideOpacity" Content="穿透时调整背景不透明度" />
-                            <DockPanel Margin="0,6,0,0">
-                                <TextBlock x:Name="passPercent" DockPanel.Dock="Right" Width="55" TextAlignment="Right" />
-                                <Slider x:Name="passOpacity" Minimum="0" Maximum="100" IsSnapToTickEnabled="True" AutomationProperties.Name="鼠标穿透时的背景不透明度" />
-                            </DockPanel>
-                            <TextBlock Style="{StaticResource SettingTip}" Margin="0,7,0,0" Text="关闭后，鼠标穿透时保持原有的背景不透明度。" />
-                        </StackPanel>
-                    </Grid>
-                </ScrollViewer>
-            </DockPanel>
-            <Border x:Name="settingsFooter" Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Rule}" Visibility="Collapsed">
-                <DockPanel Margin="12,1,6,0" TextElement.FontSize="12">
-                    <Button DockPanel.Dock="Right" x:Name="quit" Padding="6,0" Foreground="{DynamicResource Muted}" Content="退出 QuickNote" />
-                    <TextBlock x:Name="settingsStatus" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" Text="更改即时生效" />
-                </DockPanel>
-            </Border>
         </Grid>
     </Border>
 </Window>

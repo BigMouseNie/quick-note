@@ -20,7 +20,7 @@ namespace QuickNoteDesktop
         IntPtr handle;
         int modifiers = 3, key = 78, id = 0, theme;
         string root, current = "", original = "", config;
-        bool open, loading, dirty, capture, exit, isTest;
+        bool open, loading, dirty, exit, isTest;
         Forms.NotifyIcon tray;
         DispatcherTimer timer = new DispatcherTimer
         {
@@ -29,7 +29,7 @@ namespace QuickNoteDesktop
         UTF8Encoding utf = new UTF8Encoding(false, true);
         T Get<T>(string n)
         {
-            return (T)window.FindName(n);
+            return (T)(window.FindName(n) ?? settingsWindow.FindName(n));
         }
 
         Button ButtonByName(string n)
@@ -64,7 +64,7 @@ namespace QuickNoteDesktop
         {
             if (isTest)
                 throw new Exception(msg);
-            MessageBox.Show(window, msg, "QuickNote", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(SettingsOpen ? settingsWindow : window, msg, "QuickNote", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
 
         void Status(string msg)
@@ -76,9 +76,10 @@ namespace QuickNoteDesktop
 
         void Show()
         {
+            if (SettingsOpen) { settingsWindow.Activate(); return; }
             if (!ChangePassMode(false)) return;
             window.Show();
-            window.WindowState = WindowState.Normal;
+            RestoreIfMinimized();
             SetForegroundWindow(handle);
             window.Activate();
             SetDrawerOpen(false);
@@ -93,32 +94,7 @@ namespace QuickNoteDesktop
             }
         }
 
-        void SetSettingsVisible(bool show)
-        {
-            var settingsVisibility = show ? Visibility.Visible : Visibility.Collapsed;
-            var editorVisibility = show ? Visibility.Collapsed : Visibility.Visible;
-            foreach (string control in new[] { "back", "settingsTitle", "settingsLayout", "settingsFooter" })
-                Get<UIElement>(control).Visibility = settingsVisibility;
-            foreach (string control in new[] { "menu", "title", "settings", "editorFooter", "pass" })
-                Get<UIElement>(control).Visibility = editorVisibility;
-            Get<UIElement>("body").Visibility = show ? Visibility.Hidden : Visibility.Visible;
-            if (minimal) Get<UIElement>("editorFooter").Visibility = Visibility.Collapsed;
-        }
-
-        void ToggleSettings()
-        {
-            bool vis = Get<UIElement>("prefs").IsVisible;
-            SetDrawerOpen(false);
-            UpdateHotkeyLabel();
-            if (!vis)
-            {
-                SetSettingsVisible(true);
-                Get<ScrollViewer>("prefs").ScrollToHome();
-                ButtonByName("back").Focus();
-            }
-        }
-
-        static readonly string[] Categories = { "Look", "Edit", "Window" };
+        static readonly string[] Categories = { "Look", "Edit", "Window", "Keys", "Layout", "Startup" };
 
         void BindCategories()
         {
@@ -126,11 +102,12 @@ namespace QuickNoteDesktop
             {
                 Get<RadioButton>("nav" + category).Checked += delegate
                 {
-                    if (capture)
+                    if (capture != null)
                     {
-                        capture = false;
+                        capture = null;
                         UpdateHotkeyLabel();
                     }
+                    if (category == "Startup") RefreshStartup();
                     foreach (var page in Categories)
                         Get<UIElement>("page" + page).Visibility = page == category
                             ? Visibility.Visible : Visibility.Collapsed;
@@ -141,30 +118,9 @@ namespace QuickNoteDesktop
 
         void FitNarrowWindow()
         {
-            double width = window.ActualWidth;
-            bool tabs = width < 540;
             bool shortWindow = window.ActualHeight < 200;
-            var rail = Get<Border>("navRail");
-            DockPanel.SetDock(rail, tabs ? Dock.Top : Dock.Left);
-            rail.Width = tabs ? double.NaN : 128;
-            rail.BorderThickness = tabs ? new Thickness(0, 0, 0, 1) : new Thickness(0, 0, 1, 0);
-            rail.Padding = tabs ? new Thickness(0) : new Thickness(7, 12, 7, 0);
-            Get<System.Windows.Controls.Primitives.UniformGrid>("categories").Columns = tabs ? 3 : 1;
-            bool narrow = width < 425;
-            Get<ScrollViewer>("prefs").Padding = narrow ? new Thickness(7, 6, 7, 10) : new Thickness(20, 16, 20, 16);
-            if (shortWindow)
-                Get<ScrollViewer>("prefs").Padding = new Thickness(7, 0, 7, 0);
-            foreach (var category in Categories)
-                Get<RadioButton>("nav" + category).Padding = new Thickness(6, shortWindow ? 2 : 7, 6, shortWindow ? 2 : 7);
-            LabelByName("fontLabel").Width = narrow ? 62 : 84;
-            LabelByName("keyLabel").Width = narrow ? 80 : 122;
-            ButtonByName("hot").MinWidth = narrow ? 0 : 180;
-            ButtonByName("hot").Padding = new Thickness(narrow ? 2 : 9, 4, narrow ? 2 : 9, 4);
-            ButtonByName("hot").FontSize = narrow ? 12 : 14;
-            ButtonByName("importFont").Content = width < 340 ? "导入" : "导入字体";
-            Get<ComboBox>("fontPicker").Width = narrow ? Math.Min(180, width - (width < 340 ? 171 : 200)) : 180;
-            Get<ComboBox>("themes").Width = narrow ? Math.Min(180, width - 164) : 180;
-
+            SizeHeaderButtons();
+            LabelByName("newHeading").Visibility = shortWindow ? Visibility.Collapsed : Visibility.Visible;
             Get<Border>("drawer").Padding = shortWindow ? new Thickness(6, 1, 6, 1) : new Thickness(10);
             DockPanel.SetDock(Get<DockPanel>("drawerTitle"), shortWindow ? Dock.Right : Dock.Top);
             LabelByName("hint").Visibility = shortWindow ? Visibility.Collapsed : Visibility.Visible;
@@ -175,10 +131,14 @@ namespace QuickNoteDesktop
 
         void BindControls()
         {
+            BindHeader();
             Click("pass", TogglePassMode);
             Click("menu", () => SetDrawerOpen(!open));
             Click("hide", Hide);
-            Click("add", NewNote);
+            Click("add", BeginNewNote);
+            Click("confirmNew", ConfirmNewNote);
+            Click("cancelNew", CancelNewNote);
+            Get<TextBox>("newName").TextChanged += delegate { NewTip(null); };
             Click("pin", () =>
             {
                 CheckByName("top").IsChecked = !window.Topmost;
@@ -187,16 +147,10 @@ namespace QuickNoteDesktop
             Click("settings", ToggleSettings);
             Click("back", ToggleSettings);
             Click("dir", () => System.Diagnostics.Process.Start("explorer.exe", "\"" + root + "\""));
-            Click("quit", () =>
-            {
-                exit = true;
-                window.Close();
-            });
-            Click("hot", () =>
-            {
-                capture = true;
-                ButtonByName("hot").Content = "按新组合键 · Esc 取消";
-            });
+            Click("quit", Quit);
+            Click("hot", () => BeginShortcut("hot"));
+            Click("passHot", () => BeginShortcut("passHot"));
+            Click("drawerHot", () => BeginShortcut("drawerHot"));
             BuildThemes();
             BindFonts();
             foreach (string n in new[]
@@ -264,6 +218,7 @@ namespace QuickNoteDesktop
         {
             handle = new WindowInteropHelper(window).Handle;
             HwndSource.FromHwnd(handle).AddHook(WindowProc);
+            CreateSettingsWindow();
             editor = Get<TextBox>("editor");
             search = Get<TextBox>("search");
             list = Get<ListBox>("list");
@@ -278,6 +233,7 @@ namespace QuickNoteDesktop
             // Loaded runs after the initial SizeChanged event. Seed the same layout before first use.
             FitNarrowWindow();
             BindMinimalMode();
+            BindStartup();
             BindEditor();
             if (!isTest)
                 EnableTray();
@@ -293,11 +249,12 @@ namespace QuickNoteDesktop
                     e.Cancel = true;
                     window.Hide();
                 }
+                if (!dirty) SaveSettings();
             };
             window.Closed += delegate
             {
                 DisposeTray();
-                if (passRegistered) UnregisterHotKey(handle, PassHotkey);
+                if (passId != 0) UnregisterHotKey(handle, passId);
                 if (id != 0)
                     UnregisterHotKey(handle, id);
             };

@@ -9,12 +9,11 @@ namespace QuickNoteDesktop
 {
     internal sealed partial class QuickNote
     {
-        const int PassHotkey = 3;
         const int ExtendedStyle = -20;
         const int Transparent = 0x20;
         const int NoActivate = 0x08000000;
         const int PassFlags = Transparent | NoActivate;
-        bool passing, passRegistered, previousReadOnly;
+        bool passing, previousReadOnly;
         int previousFlags;
         Forms.ToolStripMenuItem passMenu;
 
@@ -24,22 +23,13 @@ namespace QuickNoteDesktop
         [DllImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)]
         static extern int SetWindowLong(IntPtr hwnd, int index, int value);
 
-        void RegisterPassKey()
-        {
-            if (!passRegistered)
-                passRegistered = RegisterHotKey(handle, PassHotkey, 0x4003, 0x50);
-            ButtonByName("pass").ToolTip = passRegistered
-                ? "鼠标穿透  Ctrl + Alt + P\n再次按快捷键或点击托盘图标恢复"
-                : "鼠标穿透（Ctrl + Alt + P 已被占用）\n点击托盘图标恢复";
-        }
-
         bool ChangePassMode(bool enabled)
         {
             if (enabled == passing) return true;
             if (enabled)
             {
                 if (!Save()) return false;
-                if (open || Get<UIElement>("prefs").IsVisible) SetDrawerOpen(false);
+                if (open) SetDrawerOpen(false);
                 previousReadOnly = editor.IsReadOnly;
                 previousFlags = GetWindowLong(handle, ExtendedStyle) & PassFlags;
             }
@@ -61,10 +51,9 @@ namespace QuickNoteDesktop
             window.Topmost = enabled || CheckByName("top").IsChecked == true;
             SetBackground();
             LabelByName("alpha").Text = BackgroundPercent + "%";
-            foreach (string n in new[] { "menu", "pin", "settings", "hide" })
-                Get<UIElement>(n).Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
+            UpdateHeaderButtons();
             var hint = LabelByName("passHint");
-            hint.Text = passRegistered ? "穿透中 · Ctrl + Alt + P 恢复" : "穿透中 · 点击托盘图标恢复";
+            hint.Text = passId != 0 ? "穿透中 · " + ShortcutLabel(passModifiers, passKey) + " 恢复" : "穿透中 · 点击托盘图标恢复";
             hint.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
             UpdateMiniAlert();
             ButtonByName("pass").SetResourceReference(Control.ForegroundProperty, enabled ? "Accent" : "Ink");
@@ -86,11 +75,11 @@ namespace QuickNoteDesktop
         void TogglePassMode()
         {
             if (passing) { Show(); return; }
-            if (!window.IsEnabled) return;
+            if (SettingsOpen || !window.IsEnabled) return;
             if (!window.IsVisible || window.WindowState == WindowState.Minimized)
             {
                 window.ShowActivated = false;
-                window.WindowState = WindowState.Normal;
+                RestoreIfMinimized();
                 window.Show();
                 window.ShowActivated = true;
             }

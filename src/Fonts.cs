@@ -4,7 +4,6 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Windows.Controls;
-using System.Windows.Markup;
 using System.Windows.Media;
 using Microsoft.Win32;
 
@@ -22,13 +21,6 @@ namespace QuickNoteDesktop
 
         string fontKey = "";
         bool loadingFonts;
-
-        static string FontLabel(FontFamily font)
-        {
-            string label;
-            return font.FamilyNames.TryGetValue(XmlLanguage.GetLanguage("zh-CN"), out label)
-                ? label : font.Source;
-        }
 
         static FontChoice LocalFont(string file)
         {
@@ -72,7 +64,7 @@ namespace QuickNoteDesktop
                     Filter = "字体文件 (*.ttf, *.otf)|*.ttf;*.otf",
                     CheckFileExists = true
                 };
-                if (dialog.ShowDialog(window) != true) return;
+                if (dialog.ShowDialog(settingsWindow) != true) return;
                 try { ImportFont(dialog.FileName); }
                 catch (Exception ex) { Error("导入失败，请选择有效的 TTF 或 OTF 文件。\n" + ex.Message); }
             });
@@ -88,9 +80,22 @@ namespace QuickNoteDesktop
 
         void RefreshFonts(string key)
         {
-            var choices = new List<FontChoice> {
-                new FontChoice { Key = "", Label = "默认字体", Family = window.FontFamily }
-            };
+            var choices = new List<FontChoice>();
+            var installed = Fonts.SystemFontFamilies.ToLookup(f => f.Source, StringComparer.OrdinalIgnoreCase);
+            string[] families = { "Microsoft YaHei", "SimSun", "FangSong" };
+            string[] labels = { "微软雅黑", "宋体", "仿宋" };
+            for (int i = 0; i < families.Length; i++)
+            {
+                var family = installed[families[i]].FirstOrDefault();
+                if (family != null)
+                    choices.Add(new FontChoice { Key = "system:" + family.Source, Label = labels[i], Family = family });
+            }
+            if (choices.Count == 0)
+                choices.Add(new FontChoice { Key = "", Label = "系统默认", Family = window.FontFamily });
+            // Older Windows installations may not have Cascadia.
+            foreach (var face in new[] { "Consolas", "Cascadia Code", "Cascadia Mono", "Courier New", "Lucida Console" }
+                .Where(installed.Contains).Take(3))
+                choices.Add(new FontChoice { Key = "system:" + face, Label = face, Family = installed[face].First() });
             string directory = PathOf("Fonts");
             if (Directory.Exists(directory))
             {
@@ -100,9 +105,6 @@ namespace QuickNoteDesktop
                     catch (Exception) { /* A missing or damaged font must not block opening notes. */ }
                 }
             }
-            choices.AddRange(Fonts.SystemFontFamilies.Select(f =>
-                new FontChoice { Key = "system:" + f.Source, Label = FontLabel(f), Family = f })
-                .OrderBy(c => c.Label, StringComparer.CurrentCultureIgnoreCase));
             var picker = Get<ComboBox>("fontPicker");
             loadingFonts = true;
             try

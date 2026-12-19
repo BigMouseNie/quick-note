@@ -16,7 +16,7 @@ try {
     $options = @(
         '/nologo', '/target:winexe', '/platform:anycpu', '/optimize+', '/codepage:65001',
         "/main:$entry", "/out:$output", '/win32icon:assets\QuickNote.ico',
-        '/resource:src\Main.xaml,Main.xaml', '/resource:assets\QuickNote.ico,QuickNote.ico',
+        '/resource:src\Main.xaml,Main.xaml', '/resource:src\Settings.xaml,Settings.xaml', '/resource:assets\QuickNote.ico,QuickNote.ico',
         "/r:$fx\WPF\WindowsBase.dll", "/r:$fx\WPF\PresentationCore.dll",
         "/r:$fx\WPF\PresentationFramework.dll", '/r:System.Xaml.dll',
         '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:Microsoft.VisualBasic.dll'

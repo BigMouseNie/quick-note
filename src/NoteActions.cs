@@ -46,6 +46,7 @@ namespace QuickNoteDesktop
 
         ContextMenu ShowNoteMenu(ListBoxItem row, bool atMouse)
         {
+            EndNewNote();
             CancelRename();
             string target = (string)row.Content;
             var menu = new ContextMenu
@@ -107,6 +108,7 @@ namespace QuickNoteDesktop
 
         void BeginRename(string target = null)
         {
+            EndNewNote();
             CancelRename();
             target = target ?? current;
             if (!list.Items.Contains(target)) search.Clear();

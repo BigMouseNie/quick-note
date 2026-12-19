@@ -26,15 +26,15 @@ namespace QuickNoteDesktop
 
         void SetDrawerOpen(bool show)
         {
-            SetSettingsVisible(false);
+            EndNewNote();
             open = show;
             var drawer = Get<Border>("drawer");
             // Disabling the ListBox makes its Windows template paint an opaque background.
             ButtonByName("menu").SetResourceReference(Control.ForegroundProperty, show ? "Accent" : "Ink");
-            ButtonByName("menu").ToolTip = show ? "收起笔记管理  Ctrl+B" : "展开笔记管理  Ctrl+B";
+            UpdateDrawerLabel();
             drawer.IsHitTestVisible = show;
             KeyboardNavigation.SetTabNavigation(drawer, show ? KeyboardNavigationMode.Continue : KeyboardNavigationMode.None);
-            capture = false;
+            capture = null;
             if (noteMenu != null) noteMenu.IsOpen = false;
             CancelRename();
             LayoutDrawer(true);
@@ -148,6 +148,19 @@ namespace QuickNoteDesktop
             LabelByName("count").Text = count;
         }
 
+        int opacityWheelDelta;
+
+        void AdjustOpacity(int delta)
+        {
+            // Accumulate partial wheel ticks from precision touchpads.
+            opacityWheelDelta += delta;
+            int ticks = opacityWheelDelta / Mouse.MouseWheelDeltaForOneLine;
+            opacityWheelDelta %= Mouse.MouseWheelDeltaForOneLine;
+            if (ticks == 0) return;
+            var slider = SliderByName("opacity");
+            slider.Value = Math.Max(slider.Minimum, Math.Min(slider.Maximum, slider.Value + ticks * 5));
+        }
+
         void BindEditor()
         {
             editor.PreviewMouseWheel += (s, e) =>
@@ -159,7 +172,7 @@ namespace QuickNoteDesktop
                 }
                 else if (Keyboard.Modifiers == ModifierKeys.Control)
                 {
-                    SliderByName("font").Value += Math.Sign(e.Delta);
+                    AdjustOpacity(e.Delta);
                     e.Handled = true;
                 }
             };
