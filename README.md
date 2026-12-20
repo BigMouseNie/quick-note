@@ -1,5 +1,7 @@
 # QuickNote
 
+QuickNote 使用 C++17 和 Win32 开发，面向 Windows 10 / 11 x64。解压即可运行，无需安装 .NET 或 WebView2。
+
 ![QuickNote](docs/icon.png)
 
 Windows 桌面上的轻量纯文本笔记。按 **Ctrl + Alt + N** 呼出窗口，输入后自动保存。默认置顶，关闭窗口会收起到系统托盘。
@@ -12,11 +14,11 @@ Windows 桌面上的轻量纯文本笔记。按 **Ctrl + Alt + N** 呼出窗口�
 
 - 点击「＋ 新建」或按 Ctrl + N，在抽屉顶部输入名称，按 Enter 或点击 ✓ 创建。自动补全 .txt 后缀，按 Esc 取消。
 - 单击文件名打开笔记。悬停点击「···」或右键打开操作菜单，可原位重命名、创建副本、定位文件或确认后移到回收站。重命名其他笔记时会保留当前编辑内容和最近使用顺序。
-- 在普通模式的「设置 → 窗口」中点击「进入极简模式」，或右键托盘图标勾选「极简模式」。返回普通模式时，在托盘菜单取消勾选即可。两种模式共用窗口大小和位置，极简模式下直接拖动顶部横条，或按住 Alt 并用左键拖动窗口，Ctrl + F 搜索或收起笔记管理。
+- 在普通模式的「设置 → 窗口」中点击「进入极简模式」，或右键托盘图标勾选「极简模式」。返回普通模式时，在托盘菜单取消勾选即可。两种模式共用窗口大小和位置，极简模式下直接拖动顶部空白区域，或按住 Alt 并用左键拖动窗口，Ctrl + F 搜索或收起笔记管理。
 - 在「设置 → 快捷键 → 全局快捷键」分别点击呼出和穿透对应的按钮，再按新组合键。按 Esc 取消。组合键需包含 Ctrl 或 Alt，可加 Shift，搭配字母、数字、功能键或空格。注册失败时保留原组合键。
 - 点击图钉旁的箭头或按默认快捷键 Ctrl + Alt + P 开启鼠标穿透。窗口暂时置顶并只读。在「设置 → 窗口 → 穿透时调整背景不透明度」中可指定穿透时的背景不透明度（0% 至 100%，默认 30%），关闭开关即可保持普通模式的值。再次按快捷键、使用全局呼出键或点击托盘图标可恢复原来的置顶和透明度。若组合键被占用，可从托盘右键菜单切换。
-- 在「设置 → 布局」中设置普通模式的标题栏。拖动预览栏或下方分区里的图标，可在左侧、右侧和隐藏区之间移动或重新排序。也可用 Tab 选中图标，按左右键排序、上下键换区。点设置页右上角的 × 或按 Esc 返回笔记。文件名始终位于左侧按钮之后。隐藏设置按钮后，右键托盘图标选择「设置」即可恢复。最小化收进任务栏，最大化后再次点击可还原。
-- 点图钉切换置顶。左键点击托盘图标显示窗口，右键菜单可退出程序。
+- 普通模式默认在文件名前显示笔记管理，右侧依次为穿透、置顶、设置和关闭。最小化、最大化和极简模式（雪花）默认隐藏，可在「设置 → 布局」中添加。拖动预览栏或下方分区里的图标，可在左侧、右侧和隐藏区之间移动或重新排序。也可用 Tab 选中图标，按左右键排序、上下键换区。点设置页右上角的 × 或按 Esc 返回笔记。文件名始终位于左侧按钮之后。隐藏设置按钮后，右键托盘图标选择「设置」即可恢复。最小化收进任务栏，最大化后再次点击可还原。
+- 点图钉切换置顶。左键点击托盘图标显示窗口，右键菜单可打开设置、切换置顶、鼠标穿透和极简模式，或退出程序。
 - 底部显示保存状态、光标行列、总行数、字数、字号和背景不透明度。窄窗口会隐藏总行数，选中时用“选中字数 / 全文字数”显示。字数不含空白，自动折行不计入总行数。
 - 设置使用固定大小的独立窗口，分为外观、编辑、窗口、快捷键、布局、启动六页。关闭设置后可继续操作主窗口。普通与极简模式共用行号、自动换行、自动保存和外观设置。
 - 在「设置 → 外观 → 正文字体」选择微软雅黑、宋体、仿宋或编程等宽字体（优先 Consolas、Cascadia Code 和 Cascadia Mono，按本机安装情况显示），或点击「导入字体」加载 TTF、OTF 文件。字体副本保存在 Workspace\Fonts，仅用于笔记正文，选择「微软雅黑」可恢复默认字体。迁移到其他电脑时请一起复制 Workspace。
@@ -26,7 +28,7 @@ Windows 桌面上的轻量纯文本笔记。按 **Ctrl + Alt + N** 呼出窗口�
 
 ![极简模式](docs/mini.png)
 
-![暮光紫主题](docs/violet.png)
+![浅色托盘菜单](docs/tray.png)　![深色托盘菜单](docs/tray-dark.png)
 
 | 快捷键 | 操作 |
 | --- | --- |
@@ -56,42 +58,30 @@ Windows 桌面上的轻量纯文本笔记。按 **Ctrl + Alt + N** 呼出窗口�
 
 ## 从源码构建
 
-目标为 Windows 10 / 11，使用 .NET Framework 4.8、WPF 及系统自带的 C# 编译器。在项目根目录的 PowerShell 中运行以下命令，无需下载 NuGet 包。
+在 Windows x64 上安装 MinGW-w64，并确保 PowerShell 能找到 g++ 和 windres。在项目根目录执行以下命令。
 
 ~~~powershell
 .\build.ps1
 .\test.ps1
 ~~~
 
-生成的单文件程序位于 artifacts\QuickNote.exe。直接运行此副本时，工作目录也位于 artifacts 下。长期使用请把程序复制到稳定的个人目录，清理构建产物前先备份数据。
-
-测试需要 Windows 图形会话。测试程序在 artifacts\tests 中创建独立样例目录，输出渲染图，覆盖迁移、笔记操作、冲突保护、自动保存、快捷键、主题、行号、滚动条和图标。失败时脚本返回非零退出状态。
-
-在交互式桌面会话中设置环境变量 QUICKNOTE_TEST_DESKTOP=1 后运行测试，可额外验证穿透前后的鼠标命中目标。测试会短暂显示两个重叠的测试窗口。
+构建产物位于 artifacts\native\QuickNote.exe。测试脚本会重新编译，并在独立目录创建样例笔记和截图。测试需要 Windows 图形会话，不会打开日常使用的笔记目录。
 
 ## 项目结构
 
 | 路径 | 用途 |
 | --- | --- |
-| src/Main.xaml | 主窗口、编辑器和控件样式 |
-| src/Settings.xaml、SettingsWindow.cs | 独立设置窗口与主窗口锁定 |
-| src/Header.cs、LayoutDrag.cs | 标题栏布局和拖动排序 |
-| src/Program.cs、Window.cs | 入口、单实例与窗口事件 |
-| src/WorkspaceFiles.cs、Notes.cs、NoteActions.cs、Preferences.cs | 文件读写、工作目录、笔记管理与设置 |
-| src/Editor.cs、MinimalMode.cs、Appearance.cs、Fonts.cs | 编辑交互、行号与主题 |
-| src/Shortcuts.cs、PassThrough.cs、Tray.cs | 快捷键和系统托盘 |
-| tests/ | 独立回归测试入口与样例 |
-| assets/、tools/ | 多尺寸 ICO 与生成源码 |
+| native/main.cpp | 入口、编辑器、窗口消息、快捷键和托盘 |
+| native/store.hpp | 本地笔记、设置和保存冲突处理 |
+| native/settings.hpp、dropdown.hpp | 设置窗口和下拉列表 |
+| native/paint.hpp、ink.hpp、corners.hpp、scroll.hpp | 窗口绘制、半透明文字、圆角和滚动条 |
+| native/tray_menu.hpp、note_menu.hpp | 系统托盘和笔记菜单 |
+| native/fonts.hpp、icons.hpp | 字体导入和矢量图标 |
+| native/selftest.hpp | 原生回归测试 |
+| assets/、tools/ | 多尺寸 ICO 和可选图标生成工具 |
 
-修改图标后可在项目根目录重建资源，然后重新编译程序。
-
-~~~powershell
-New-Item -ItemType Directory -Force artifacts | Out-Null
-& "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /out:artifacts\MakeIcon.exe tools\MakeIcon.cs
-.\artifacts\MakeIcon.exe
-.\build.ps1
-~~~
+更多编译说明、数据迁移方式和内存测试结果见[开发说明](native/README.md)。
 
 ## 许可证
 
-本项目采用 [MIT 许可证](LICENSE)。
+本项目采用 [MIT 许可证](LICENSE)。部分图标来自 Lucide，详见[图标许可声明](native/LUCIDE-LICENSE.txt)。

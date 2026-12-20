@@ -1,15 +1,13 @@
 $ErrorActionPreference = 'Stop'
-& "$PSScriptRoot\build.ps1" -Test
-$directory = Join-Path $PSScriptRoot 'artifacts\tests'
-$process = Start-Process -FilePath "$directory\QuickNote.Tests.exe" -WorkingDirectory $directory -PassThru -WindowStyle Hidden
-if (!$process.WaitForExit(45000)) {
-    $process.Kill()
-    throw 'Regression test timeout'
+& "$PSScriptRoot\build.ps1"
+$folder = Join-Path $PSScriptRoot 'artifacts\native'
+$test = Start-Process -FilePath "$folder\QuickNote.exe" -ArgumentList '--self-test' -WindowStyle Hidden -PassThru
+if (!$test.WaitForExit(45000)) {
+    $test.Kill()
+    throw 'Native regression test timeout'
 }
-if ($process.ExitCode -ne 0) {
-    if (Test-Path "$directory\test-error.log") {
-        Get-Content "$directory\test-error.log" -Encoding UTF8
-    }
-    throw "Regression tests failed ($($process.ExitCode))"
+if ($test.ExitCode) {
+    if (Test-Path "$folder\error.log") { Get-Content "$folder\error.log" }
+    throw "Native regression failed ($($test.ExitCode))"
 }
-Write-Host 'QuickNote regression tests passed.'
+Write-Host 'Native QuickNote regression tests passed.'

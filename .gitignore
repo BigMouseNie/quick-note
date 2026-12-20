@@ -4,6 +4,8 @@ Workspace/
 QuickNote.ini
 *.txt
 !requirements.txt
+!native/LUCIDE-LICENSE.txt
+Benchmark/
 # Local builds and private archives
 /.local/
 /artifacts/
