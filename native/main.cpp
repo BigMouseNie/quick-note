@@ -70,7 +70,7 @@ S toolText;
 UINT taskbar;
 constexpr UINT trayMsg = WM_APP + 1, refreshMsg = WM_APP + 2;
 NOTIFYICONDATA tray{};
-enum Timer { Autosave = 1, Prefs, Animate, Search, Flash };
+enum Timer { Autosave = 1, Prefs, Animate, Search, Flash, CaretBlink };
 void invalidate(HWND h) {
     if (h)
         InvalidateRect(h, nullptr, FALSE);
@@ -217,6 +217,7 @@ void setTip(HWND h, int id) {
         }
 }
 #include "corners.hpp"
+#include "caret.hpp"
 COLORREF paletteColor(int t, int slot) {
     static const int colors[][8] = {
         {0xFFFFFF, 0x192333, 0xF4F7FC, 0xDBE4F0, 0x586880, 0x095FCF, 0xE1EDFF, 0xFFFFFF},
@@ -248,6 +249,7 @@ void palette() {
     paper = CreateSolidBrush(bg);
     soft = CreateSolidBrush(panel);
     if (ready) {
+        editorCaret.request();
         mainEdges.update(win);
         if (settings)
             settingsEdges.update(settings);
@@ -671,6 +673,7 @@ void mini() {
 #include "ink.hpp"
 bool inkReady = false;
 void syncOverlay() {
+    editorCaret.request();
     mainEdges.update(win);
     if (!overlay)
         return;
@@ -1143,6 +1146,8 @@ LRESULT CALLBACK windowProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (ready && h != overlay)
                 render(h, dc);
             EndPaint(h, &ps);
+            if (h == win)
+                editorCaret.request();
             return 0;
         }
         if (h == trayPopup.handle)
@@ -1272,7 +1277,10 @@ LRESULT CALLBACK windowProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             }
             break;
         case WM_TIMER:
-            onTimer(UINT(w));
+            if (w == CaretBlink)
+                editorCaret.update(true);
+            else
+                onTimer(UINT(w));
             return 0;
         case WM_CTLCOLOREDIT:
         case WM_CTLCOLORSTATIC:
@@ -1425,6 +1433,10 @@ LRESULT CALLBACK windowProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (l == WM_RBUTTONUP)
                 trayMenu();
             return 0;
+        case caretMsg:
+            editorCaret.pending = false;
+            editorCaret.update();
+            return 0;
         case refreshMsg:
             syncOverlay();
             return 0;
@@ -1502,6 +1514,8 @@ void launch(bool hidden, bool full, RECT r) {
     SendMessage(edit, EM_EXLIMITTEXT, 0, 0x7ffffffe);
     SendMessage(edit, EM_SETEVENTMASK, 0, ENM_CHANGE | ENM_SELCHANGE | ENM_SCROLL);
     SetWindowSubclass(edit, editProc, 1, 0);
+    for (auto child : {edit, field})
+        SetWindowSubclass(child, caretProc, 2, 0);
     SendMessage(field, WM_SETFONT, (WPARAM)ui, TRUE);
     SendMessage(field, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(px(5), px(3)));
     overlay = CreateWindowEx(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW,

@@ -118,6 +118,8 @@ void snap(HWND h, S name) {
 void selfTest() {
     pump();
     beginName();
+    pump();
+    verify(!editorCaret.owner, "no custom caret over selection");
     SetWindowText(field, L"会议.TXT");
     confirm();
     verify(db.current == L"会议.txt", "create");
@@ -234,6 +236,11 @@ void selfTest() {
         slide = drawerWidth();
         layout();
         pump();
+        BYTE barAlpha = 0;
+        verify(editorCaret.owner == field &&
+                   GetLayeredWindowAttributes(editorCaret.bar, nullptr, &barAlpha, nullptr) &&
+                   barAlpha == 255 && alpha() == 50,
+               "opaque search caret");
         snap(win, L"search" + to_wstring(theme));
         SendMessage(win, WM_RBUTTONDOWN, MK_RBUTTON, right);
         verify(notePopup.handle && menuNote == L"项目计划.txt", "themed right-click");
@@ -591,6 +598,27 @@ void selfTest() {
     verify(load(L"行号测试.txt") && starts.size() == 9, "nine lines");
     enter();
     checkLast(10);
+    verify(editorCaret.owner == edit && IsWindowVisible(editorCaret.bar), "active text caret");
+    POINT insertion{};
+    GetCaretPos(&insertion);
+    ClientToScreen(edit, &insertion);
+    RECT bar;
+    GetWindowRect(editorCaret.bar, &bar);
+    verify(bar.left == insertion.x && bar.top == insertion.y && bar.right - bar.left >= px(2),
+           "caret width and position");
+    auto oldTheme = db.theme;
+    for (int theme : {0, 1, 6}) {
+        db.theme = theme;
+        palette();
+        pump();
+        HDC dc = GetDC(editorCaret.bar);
+        auto pixel = GetPixel(dc, 0, 0);
+        ReleaseDC(editorCaret.bar, dc);
+        verify(pixel == accent, "theme caret color");
+    }
+    db.theme = oldTheme;
+    palette();
+    pump();
     snap(win, L"line10");
     enter();
     checkLast(11);
