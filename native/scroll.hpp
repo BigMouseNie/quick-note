@@ -2,14 +2,21 @@
 // Keep RichEdit's scroll ranges and clip its standard non-client scrollbars.
 // The parent paints the tracks in the space reserved by RichEdit.
 void clipEditor() {
-    RECT c{}, old{};
+    RECT c{};
     GetClientRect(edit, &c);
     c.left = min(c.right, LONG(px(max(0, slide - editLeft()))));
-    if (GetWindowRgnBox(edit, &old) == ERROR || !EqualRect(&c, &old)) {
-        auto region = CreateRectRgnIndirect(&c);
-        if (!SetWindowRgn(edit, region, TRUE))
-            DeleteObject(region);
+    HRGN region = CreateRectRgnIndirect(&c);
+    if (finder.visible && !finder.space()) {
+        RECT panel = finder.bounds();
+        MapWindowPoints(win, edit, (POINT *)&panel, 2);
+        auto cut = CreateRectRgnIndirect(&panel);
+        CombineRgn(region, region, cut, RGN_DIFF);
+        DeleteObject(cut);
     }
+    auto old = CreateRectRgn(0, 0, 0, 0);
+    if ((GetWindowRgn(edit, old) != ERROR && EqualRgn(old, region)) || !SetWindowRgn(edit, region, TRUE))
+        DeleteObject(region);
+    DeleteObject(old);
 }
 struct Track {
     RECT area{};
@@ -68,13 +75,25 @@ POINT scrollPosition() {
         p.x = si.nPos;
     return p;
 }
+// The scrollbar clamps at the bottom before the last partial line is
+// fully visible. Prefer the editor's pixel offset and recover high bits
+// from the scrollbar on RichEdit versions with truncated coordinates.
+POINT viewportPosition() {
+    POINT p = scrollPosition(), actual{};
+    if (SendMessage(edit, EM_GETSCROLLPOS, 0, (LPARAM)&actual)) {
+        p.y += SHORT(actual.y - p.y);
+        if (!db.wrap)
+            p.x += SHORT(actual.x - p.x);
+    }
+    return p;
+}
 void dragTrack(POINT pt) {
     auto t = track(scrolling);
     if (!t.travel)
         return;
     bool v = scrolling == SB_VERT;
     int offset = (v ? pt.y - t.area.top : pt.x - t.area.left) - grip;
-    POINT p = scrollPosition();
+    POINT p = viewportPosition();
     (v ? p.y : p.x) = MulDiv(clamp(offset, 0, t.travel), t.range, t.travel);
     SendMessage(edit, EM_SETSCROLLPOS, 0, (LPARAM)&p);
     paint();

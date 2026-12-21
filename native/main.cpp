@@ -14,11 +14,11 @@
 namespace qn {
 Store db;
 HINSTANCE app;
-HWND win, edit, field, settings, overlay, tooltip;
+HWND win, edit, field, findInput, replaceInput, settings, overlay, tooltip;
 HICON icon;
 HFONT ui, smallFont, boldFont, icons, body, numberFont, trayFont, trayKeyFont;
 int digitWidth = 9;
-bool trailingBreak = false;
+bool trailingBreak = false, columnActive = false;
 HBRUSH paper, soft;
 int dpi = 96;
 int px(int v) {
@@ -217,6 +217,7 @@ void setTip(HWND h, int id) {
         }
 }
 #include "corners.hpp"
+RECT findBounds();
 #include "caret.hpp"
 COLORREF paletteColor(int t, int slot) {
     static const int colors[][8] = {
@@ -339,12 +340,18 @@ bool save() {
         return false;
     }
 }
+int top();
+#include "find.hpp"
+RECT findBounds() {
+    return finder.bounds();
+}
 void setDrawer(bool show);
 bool load(S name) {
     if (!save())
         return false;
     try {
         S data = readFile(db.dir / name);
+        finder.close();
         S normalized = lines(data);
         loading = true;
         SETTEXTEX set{ST_DEFAULT, 1200};
@@ -391,6 +398,8 @@ int top() {
     return db.mini ? 16 : 39;
 }
 int bottom() {
+    if (finder.compact())
+        return height(win) - 5;
     return height(win) - (db.mini ? (dirty && !db.autosave ? 22 : 6) : 29);
 }
 int drawerWidth() {
@@ -411,6 +420,8 @@ void syncFieldHint() {
     invalidate(field);
 }
 void setDrawer(bool show) {
+    if (show)
+        finder.close();
     drawer = show;
     listPointer = {-1, -1};
     editingName = false;
@@ -507,6 +518,29 @@ void confirm() {
 
 S menuNote;
 #include "paint.hpp"
+#include "editing.hpp"
+void FindBar::reveal() {
+    if (!visible || current < 0 || space())
+        return;
+    RECT panel = bounds();
+    auto covered = [&]() {
+        int cp = matches[current];
+        POINT a = charPoint(cp), b = charPoint(cp + length);
+        MapWindowPoints(edit, win, &a, 1);
+        MapWindowPoints(edit, win, &b, 1);
+        return a.y < panel.bottom && (b.y != a.y || max(a.x, b.x) > panel.left);
+    };
+    if (!covered())
+        return;
+    POINT pos = viewportPosition();
+    pos.y = max(0L, pos.y - (panel.bottom - px(top())));
+    SendMessage(edit, EM_SETSCROLLPOS, 0, (LPARAM)&pos);
+    if (covered()) {
+        reserve = true;
+        layout();
+        SendMessage(edit, EM_SCROLLCARET, 0, 0);
+    }
+}
 #include "note_menu.hpp"
 void popupItem(HMENU menu, int id, S s, bool checked = false) {
     AppendMenu(menu, MF_STRING | (checked ? MF_CHECKED : 0), id, s.c_str());
@@ -603,6 +637,8 @@ void togglePin() {
     applyWindow();
     saveConfig();
 }
+POINT hiddenScroll{};
+bool restoreScroll = false;
 void showNote() {
     if (settings) {
         SetForegroundWindow(settings);
@@ -617,11 +653,22 @@ void showNote() {
     SetForegroundWindow(win);
     setDrawer(false);
     SetFocus(edit);
+    if (restoreScroll) {
+        restoreScroll = false;
+        auto current = viewportPosition();
+        if (current.x != hiddenScroll.x || current.y != hiddenScroll.y)
+            SendMessage(edit, EM_SETSCROLLPOS, 0, (LPARAM)&hiddenScroll);
+        paint();
+    }
 }
 void geometry();
 void hideNote() {
     if (!save())
         return;
+    if (IsWindowVisible(win) && !IsIconic(win)) {
+        hiddenScroll = viewportPosition();
+        restoreScroll = true;
+    }
     geometry();
     pass = false;
     setDrawer(false);
@@ -839,6 +886,10 @@ void invoke(int id, POINT p, bool context = false) {
     }
     if (context)
         return;
+    if (id >= FindBar::Case && id <= FindBar::All) {
+        finder.invoke(id);
+        return;
+    }
     switch (id) {
     case 0:
         setDrawer(!drawer);
@@ -927,12 +978,12 @@ int modifier() {
            (GetKeyState(VK_SHIFT) < 0 ? 4 : 0) |
            (GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0 ? 8 : 0);
 }
-bool keyDown(int k, bool repeat) {
+bool keyDown(int k, bool repeat, int modifiers = modifier()) {
     if (trayPopup.handle)
         return trayPopup.key(k);
     if (notePopup.handle)
         return notePopup.key(k);
-    Key key{modifier(), k};
+    Key key{modifiers, k};
     if (settings) {
         if (appearanceList.id && appearanceList.key(k))
             return true;
@@ -979,7 +1030,75 @@ bool keyDown(int k, bool repeat) {
     }
     if (pass)
         return true;
-    if (key == db.keys[2] || (key.mod == 2 && k == 'F')) {
+    if (key.mod == 2 && (k == 'F' || k == 'H')) {
+        if (!repeat) {
+            if (drawer) {
+                if (editingName)
+                    return true;
+                setDrawer(false);
+            }
+            column.clear();
+            finder.open(k == 'H');
+        }
+        return true;
+    }
+    if (finder.visible) {
+        if (finder.input() && key.mod == 2 && k == 'A') {
+            SendMessage(GetFocus(), EM_SETSEL, 0, -1);
+            return true;
+        }
+        if (k == VK_ESCAPE) {
+            finder.close();
+            return true;
+        }
+        if (k == VK_F3 && (key.mod == 0 || key.mod == 4)) {
+            finder.invoke(key.mod ? FindBar::Previous : FindBar::Next);
+            return true;
+        }
+        if (finder.input() && (key.mod == 0 || key.mod == 4) && !editorCaret.composing) {
+            if (k == VK_RETURN) {
+                finder.invoke(GetFocus() == replaceInput ? FindBar::Replace
+                              : key.mod                  ? FindBar::Previous
+                                                         : FindBar::Next);
+                return true;
+            }
+            if (k == VK_TAB) {
+                if (!finder.expanded)
+                    finder.invoke(FindBar::Expand);
+                else
+                    SetFocus(GetFocus() == findInput ? replaceInput : findInput);
+                return true;
+            }
+        }
+    }
+    if (GetFocus() == edit) {
+        if (column.active()) {
+            if (k == VK_ESCAPE) {
+                column.clear();
+                return true;
+            }
+            if (key.mod == 2 && (k == 'C' || k == 'X' || k == 'V')) {
+                SendMessage(edit, k == 'C' ? WM_COPY : k == 'X' ? WM_CUT : WM_PASTE, 0, 0);
+                return true;
+            }
+            if (k == VK_DELETE || k == VK_BACK) {
+                column.replace(L"");
+                return true;
+            }
+            if (k == VK_TAB && !key.mod) {
+                column.replace(L"\t");
+                return true;
+            }
+            if (k != VK_MENU && k != VK_CONTROL && k != VK_SHIFT &&
+                (key.mod & 2 || k == VK_RETURN || k == VK_TAB || (k >= VK_PRIOR && k <= VK_DOWN)))
+                column.clear();
+        }
+        if (k == VK_TAB && (key.mod == 0 || key.mod == 4)) {
+            indentLines(key.mod == 4);
+            return true;
+        }
+    }
+    if (key == db.keys[2]) {
         if (!repeat)
             setDrawer(!drawer);
         return true;
@@ -1042,10 +1161,51 @@ LRESULT CALLBACK editProc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWOR
         setDrawer(false);
         return 0;
     }
-    if (msg == WM_LBUTTONDOWN && db.mini && (modifier() & 1)) {
-        ReleaseCapture();
-        SendMessage(win, WM_NCLBUTTONDOWN, HTCAPTION, GetMessagePos());
+    if (msg == WM_LBUTTONDOWN && modifier() == 1 && !pass) {
+        column.begin({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
         return 0;
+    }
+    if (column.dragging && (msg == WM_MOUSEMOVE || msg == WM_LBUTTONUP)) {
+        column.moveTo({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+        if (msg == WM_LBUTTONUP)
+            column.finish();
+        return 0;
+    }
+    if (column.active()) {
+        if (msg == WM_PAINT && alpha() == 100) {
+            PAINTSTRUCT ps{};
+            HDC dc = BeginPaint(h, &ps);
+            DefSubclassProc(h, WM_PRINTCLIENT, (WPARAM)dc, PRF_CLIENT | PRF_ERASEBKGND);
+            {
+                Gdiplus::Graphics graphics(dc);
+                column.draw(graphics, {});
+            }
+            EndPaint(h, &ps);
+            return 0;
+        }
+        if (msg == WM_COPY || msg == WM_CUT) {
+            if (column.copy() && msg == WM_CUT)
+                column.replace(L"");
+            return 0;
+        }
+        if (msg == WM_PASTE) {
+            column.paste();
+            return 0;
+        }
+        if (msg == WM_CLEAR) {
+            column.replace(L"");
+            return 0;
+        }
+        if (msg == WM_CHAR && IS_HIGH_SURROGATE(wp))
+            column.clear();
+        else if (msg == WM_CHAR && wp >= 32 && wp != 127) {
+            column.replace(S(1, wchar_t(wp)));
+            return 0;
+        }
+        if (msg == WM_LBUTTONDOWN || msg == WM_KILLFOCUS || msg == WM_SIZE || msg == WM_SETFONT ||
+            msg == EM_SETSEL || msg == EM_EXSETSEL || msg == EM_SETTEXTEX || msg == WM_UNDO ||
+            msg == EM_REDO || msg == WM_IME_STARTCOMPOSITION || (msg == WM_CAPTURECHANGED && column.dragging))
+            column.clear();
     }
     if (msg == WM_MOUSEWHEEL && drawer) {
         POINT pointerPos{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
@@ -1078,10 +1238,6 @@ LRESULT CALLBACK editProc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWOR
             SendMessage(h, command, 0, 0);
         return 0;
     }
-    if (msg == WM_CHAR && wp == VK_TAB && modifier() == 0) {
-        SendMessage(h, EM_REPLACESEL, TRUE, (LPARAM)L"\t");
-        return 0;
-    }
     if (msg == WM_MOUSEWHEEL) {
         int delta = GET_WHEEL_DELTA_WPARAM(wp);
         if ((GET_KEYSTATE_WPARAM(wp) & (MK_CONTROL | MK_SHIFT)) == MK_CONTROL) {
@@ -1096,7 +1252,7 @@ LRESULT CALLBACK editProc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWOR
             return 0;
         }
         if ((GET_KEYSTATE_WPARAM(wp) & (MK_CONTROL | MK_SHIFT)) == MK_SHIFT && !db.wrap) {
-            POINT p = scrollPosition();
+            POINT p = viewportPosition();
             p.x = max(0L, p.x - delta * px(db.size) / 30);
             SendMessage(h, EM_SETSCROLLPOS, 0, (LPARAM)&p);
             paint();
@@ -1230,14 +1386,20 @@ LRESULT CALLBACK windowProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case WM_NCHITTEST: {
             ScreenToClient(h, &p);
             if (!IsZoomed(h)) {
-                int x = dip(p.x), y = dip(p.y);
-                bool left = x<5, right = x> width(win) - 6;
-                if (y < 5)
-                    return left ? HTTOPLEFT : right ? HTTOPRIGHT : HTTOP;
-                if (y > height(win) - 6)
-                    return left ? HTBOTTOMLEFT : right ? HTBOTTOMRIGHT : HTBOTTOM;
-                if (left || right)
-                    return left ? HTLEFT : HTRIGHT;
+                RECT bounds{};
+                GetClientRect(h, &bounds);
+                const int edge = px(5), corner = px(9);
+                const LONG right = bounds.right - 1 - p.x, bottom = bounds.bottom - 1 - p.y;
+                // Rounded corners clip the outermost pixels of the resize target.
+                if (min(p.x, right) < corner && min(p.y, bottom) < corner) {
+                    if (p.y < corner)
+                        return p.x < corner ? HTTOPLEFT : HTTOPRIGHT;
+                    return p.x < corner ? HTBOTTOMLEFT : HTBOTTOMRIGHT;
+                }
+                if (min(p.y, bottom) < edge)
+                    return p.y < edge ? HTTOP : HTBOTTOM;
+                if (min(p.x, right) < edge)
+                    return p.x < edge ? HTLEFT : HTRIGHT;
             }
             if (dip(p.y) < top() && findHit(hits, p) < 0)
                 return HTCAPTION;
@@ -1259,6 +1421,7 @@ LRESULT CALLBACK windowProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (!IsIconic(h) && m == WM_SIZE) {
                 shapeWindow(h);
                 layout();
+                finder.reveal();
             }
             syncOverlay();
             SetTimer(win, Prefs, 450, nullptr);
@@ -1289,14 +1452,24 @@ LRESULT CALLBACK windowProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             return (LRESULT)paper;
         case WM_COMMAND:
             if ((HWND)l == edit && HIWORD(w) == EN_CHANGE && !loading) {
+                column.clear();
                 dirty = true;
                 status = L"待保存";
                 int g = gutter();
                 stats();
+                if (finder.visible && !finder.busy) {
+                    finder.scan();
+                    finder.syncSelection();
+                }
                 if (g != gutter() || db.mini)
                     layout();
                 if (db.autosave)
                     SetTimer(h, Autosave, 450, nullptr);
+            } else if (finder.visible && ((HWND)l == findInput || (HWND)l == replaceInput)) {
+                if ((HWND)l == findInput && HIWORD(w) == EN_CHANGE)
+                    finder.changed();
+                if (HIWORD(w) == EN_CHANGE || HIWORD(w) == EN_SETFOCUS || HIWORD(w) == EN_KILLFOCUS)
+                    paint();
             } else if ((HWND)l == field && HIWORD(w) == EN_CHANGE && drawer) {
                 if (!editingName) {
                     query = text(field);
@@ -1308,6 +1481,7 @@ LRESULT CALLBACK windowProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             return 0;
         case WM_NOTIFY:
             if (((NMHDR *)l)->hwndFrom == edit && ((NMHDR *)l)->code == EN_SELCHANGE) {
+                finder.syncSelection();
                 auto cr = ((SELCHANGE *)l)->chrg;
                 caret = max(0L, cr.cpMax);
                 selectedWords = 0;
@@ -1359,7 +1533,8 @@ LRESULT CALLBACK windowProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             paint();
             return 0;
         case WM_LBUTTONDOWN: {
-            if (beginTrack(p))
+            RECT findArea = finder.bounds();
+            if (!PtInRect(&findArea, p) && beginTrack(p))
                 return 0;
             if (drawer && !editingName && int(found.size()) > pageRows() && dip(p.y) >= listY() &&
                 dip(p.x) >= slide - 9 && dip(p.x) < slide) {
@@ -1376,7 +1551,9 @@ LRESULT CALLBACK windowProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 // A fast click may arrive before the hover repaint adds the ellipsis hit.
                 bool more = hit >= 1000 && p.x >= px(slide - 43) && p.x < px(slide - 12);
                 invoke(hit, p, more);
-            } else if (drawer && p.x > px(slide))
+            } else if (PtInRect(&findArea, p))
+                return 0;
+            else if (drawer && p.x > px(slide))
                 setDrawer(false);
             else
                 SetFocus(edit);
@@ -1508,13 +1685,24 @@ void launch(bool hidden, bool full, RECT r) {
                           0, 0, 1, 1, win, (HMENU)101, app, nullptr);
     field =
         CreateWindowEx(0, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 1, 1, win, (HMENU)102, app, nullptr);
-    if (!edit || !field)
+    auto makeInput = [](int id) {
+        HWND h = CreateWindowEx(0, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 1, 1, win,
+                                (HMENU)(INT_PTR)id, app, nullptr);
+        SendMessage(h, WM_SETFONT, (WPARAM)ui, TRUE);
+        SendMessage(h, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(px(2), px(2)));
+        return h;
+    };
+    findInput = makeInput(103);
+    replaceInput = makeInput(104);
+    SendMessage(findInput, EM_SETCUEBANNER, TRUE, (LPARAM)L"查找");
+    SendMessage(replaceInput, EM_SETCUEBANNER, TRUE, (LPARAM)L"替换");
+    if (!edit || !field || !findInput || !replaceInput)
         throw runtime_error("editor");
     SendMessage(edit, EM_SETTEXTMODE, TM_PLAINTEXT | TM_MULTILEVELUNDO | TM_MULTICODEPAGE, 0);
     SendMessage(edit, EM_EXLIMITTEXT, 0, 0x7ffffffe);
     SendMessage(edit, EM_SETEVENTMASK, 0, ENM_CHANGE | ENM_SELCHANGE | ENM_SCROLL);
     SetWindowSubclass(edit, editProc, 1, 0);
-    for (auto child : {edit, field})
+    for (auto child : {edit, field, findInput, replaceInput})
         SetWindowSubclass(child, caretProc, 2, 0);
     SendMessage(field, WM_SETFONT, (WPARAM)ui, TRUE);
     SendMessage(field, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(px(5), px(3)));

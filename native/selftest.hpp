@@ -522,8 +522,25 @@ void selfTest() {
     palette();
     applyFont();
     applyWindow();
+    auto checkResize = [] {
+        RECT r{};
+        GetClientRect(win, &r);
+        auto hitAt = [&](int x, int y) {
+            POINT p{x < 0 ? r.right - 1 - px(-x) : px(x), y < 0 ? r.bottom - 1 - px(-y) : px(y)};
+            ClientToScreen(win, &p);
+            return SendMessage(win, WM_NCHITTEST, 0, MAKELPARAM(p.x, p.y));
+        };
+        verify(hitAt(7, 7) == HTTOPLEFT && hitAt(-7, 7) == HTTOPRIGHT && hitAt(7, -7) == HTBOTTOMLEFT &&
+                   hitAt(-7, -7) == HTBOTTOMRIGHT,
+               "diagonal resize targets");
+        verify(hitAt(12, 3) == HTTOP && hitAt(12, -3) == HTBOTTOM && hitAt(3, 12) == HTLEFT &&
+                   hitAt(-3, 12) == HTRIGHT,
+               "straight resize targets");
+    };
+    checkResize();
     mini();
     pump();
+    checkResize();
     snap(win, L"mini");
     POINT grip{px(width(win) / 2), px(8)};
     auto gripDC = GetDC(win);
@@ -646,7 +663,28 @@ void selfTest() {
     for (int i = 14; i <= 100; i++)
         enter();
     checkLast(100);
+    verify(keyDown('F', false, 2) && finder.visible && GetFocus() == findInput && !drawer,
+           "ctrl f opens find");
+    verify(keyDown(VK_ESCAPE, false, 0) && !finder.visible && GetFocus() == edit, "esc closes find");
+    auto checkView = [] {
+        POINT before = scrollPosition();
+        auto firstVisible = SendMessage(edit, EM_GETFIRSTVISIBLELINE, 0, 0);
+        int y = lineTop(int(starts.size()) - 1);
+        hideNote();
+        POINT zero{};
+        SendMessage(edit, EM_SETSCROLLPOS, 0, (LPARAM)&zero);
+        showNote();
+        pump();
+        POINT after = scrollPosition();
+        verify(before.x == after.x && before.y == after.y &&
+                   firstVisible == SendMessage(edit, EM_GETFIRSTVISIBLELINE, 0, 0) &&
+                   y == lineTop(int(starts.size()) - 1),
+               "restore exact viewport");
+    };
+    checkView();
     snap(win, L"line100");
+    SendMessage(edit, WM_VSCROLL, SB_PAGEUP, 0);
+    checkView();
     verify(lineTop(99) > lineTop(98) && lineTop(98) > lineTop(97), "scrolled empty lines");
     db.size = normalSize;
     applyFont();
@@ -679,12 +717,155 @@ void selfTest() {
     verify(SendMessage(edit, EM_GETFIRSTVISIBLELINE, 0, 0) > 11970, "long scroll position");
     SendMessage(edit, WM_MOUSEWHEEL, MAKEWPARAM(MK_SHIFT, 120), 0);
     verify(SendMessage(edit, EM_GETFIRSTVISIBLELINE, 0, 0) > 11970, "shift wheel position");
+    checkView();
     db.wrap = true;
     applyFont();
     verify(SendMessage(edit, EM_GETLINECOUNT, 0, 0) > 12001, "wrap");
     verify(!track(SB_HORZ).travel, "wrapped scrollbar");
     SendMessage(edit, EM_REPLACESEL, TRUE, (LPARAM)L"测试");
     verify(dirty && save() && readFile(db.dir / db.current) == large + L"测试", "long roundtrip");
+    writeFile(db.dir / L"edit.txt", L"12345\r\n67890\r\n23456", false);
+    verify(load(L"edit.txt"), "editing sample");
+    SetFocus(edit);
+    SendMessage(edit, EM_SETSEL, 0, 12);
+    verify(keyDown(VK_TAB, false, 0) && document() == L"\t12345\r\t67890\r23456", "indent excludes next row");
+    verify(keyDown(VK_TAB, false, 4), "shift tab");
+    verify(document() == L"12345\r67890\r23456", "unindent selected lines");
+    SendMessage(edit, EM_SETSEL, 0, -1);
+    indentLines(false);
+    verify(document() == L"\t12345\r\t67890\r\t23456", "indent all");
+    SendMessage(edit, WM_UNDO, 0, 0);
+    verify(document() == L"12345\r67890\r23456", "undo block indent");
+    pump();
+    auto point = [](int cp) {
+        auto p = charPoint(cp);
+        p.y += px(3);
+        return p;
+    };
+    for (int opacity : {100, 50}) {
+        db.opacity = opacity;
+        applyWindow();
+        pump();
+        POINT a = point(1), b = point(15);
+        if (opacity == 50)
+            swap(a, b);
+        column.begin(a);
+        SendMessage(edit, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(b.x, b.y));
+        SendMessage(edit, WM_LBUTTONUP, 0, MAKELPARAM(b.x, b.y));
+        pump();
+        verify(column.active() && column.text() == L"23\r\n78\r\n34", "column selection");
+        column.replace(L"X");
+        verify(document() == L"1X45\r6X90\r2X56", "column replace");
+        SendMessage(edit, WM_UNDO, 0, 0);
+        verify(document() == L"12345\r67890\r23456", "undo column replace");
+    }
+    SendMessage(edit, EM_SETSEL, 0, -1);
+    SendMessage(edit, EM_REPLACESEL, TRUE, (LPARAM)L"甲乙丙丁\r壹\r\r春夏秋冬");
+    pump();
+    column.begin(point(1));
+    column.moveTo(point(starts[3] + 3));
+    column.finish();
+    verify(column.text() == L"乙丙\r\n\r\n\r\n夏秋", "column skips short and empty lines");
+    column.replace(L"");
+    verify(document() == L"甲丁\r壹\r\r春冬", "column delete preserves paragraphs");
+    SendMessage(edit, EM_SETSEL, 0, -1);
+    SendMessage(edit, EM_REPLACESEL, TRUE, (LPARAM)L"    一\r  二\r\t三\r");
+    SendMessage(edit, EM_SETSEL, 0, -1);
+    indentLines(true);
+    verify(document() == L"一\r二\r三\r", "unindent spaces and tabs");
+    SendMessage(edit, EM_SETSEL, 0, -1);
+    SendMessage(edit, EM_REPLACESEL, TRUE, (LPARAM)L"QuickNote quicknote\r中文 QuickNote\r.* 中文");
+    SendMessage(edit, EM_SETSEL, 0, 9);
+    keyDown('F', false, 2);
+    pump();
+    verify(text(findInput) == L"QuickNote" && finder.matches.size() == 3 && finder.current == 0,
+           "search selection");
+    keyDown(VK_RETURN, false, 4);
+    verify(finder.current == 2, "previous wraps");
+    keyDown(VK_RETURN, false, 0);
+    verify(finder.current == 0, "next wraps");
+    finder.invoke(FindBar::Case);
+    verify(finder.matches.size() == 2, "match case");
+    keyDown('H', false, 2);
+    SetWindowText(replaceInput, L"笔记");
+    pump();
+    snap(win, L"replace50");
+    verify(GetFocus() == replaceInput && finder.expanded, "replace input");
+    keyDown(VK_RETURN, false, 0);
+    verify(document() == L"笔记 quicknote\r中文 QuickNote\r.* 中文" && finder.matches.size() == 1,
+           "replace one");
+    SetWindowText(findInput, L".*");
+    verify(finder.matches.size() == 1, "literal find");
+    SetWindowText(findInput, L"中文");
+    SetWindowText(replaceInput, L"新内容");
+    db.opacity = 100;
+    applyWindow();
+    pump();
+    snap(win, L"replace");
+    RECT fullSize{};
+    GetWindowRect(win, &fullSize);
+    SetWindowPos(win, nullptr, 0, 0, px(260), px(140), SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE);
+    pump();
+    snap(win, L"findSmall");
+    SetWindowPos(win, nullptr, 0, 0, fullSize.right - fullSize.left, fullSize.bottom - fullSize.top,
+                 SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE);
+    pump();
+    finder.invoke(FindBar::All);
+    verify(document() == L"笔记 quicknote\r新内容 QuickNote\r.* 新内容" && finder.replaced == 2,
+           "replace all");
+    SendMessage(edit, WM_UNDO, 0, 0);
+    verify(document() == L"笔记 quicknote\r中文 QuickNote\r.* 中文", "single undo replace all");
+    SetWindowText(replaceInput, L"");
+    finder.invoke(FindBar::All);
+    verify(document() == L"笔记 quicknote\r QuickNote\r.* ", "remove all");
+    SetWindowText(findInput, L"no match");
+    finder.invoke(FindBar::All);
+    verify(document() == L"笔记 quicknote\r QuickNote\r.* " && finder.matches.empty(), "no matching text");
+    keyDown(VK_ESCAPE, false, 0);
+    SetWindowPos(win, nullptr, 0, 0, px(650), px(350), SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE);
+    SendMessage(edit, EM_SETSEL, 0, -1);
+    SendMessage(edit, EM_REPLACESEL, TRUE, (LPARAM)L"cat scatter CAT\r猫cat cat2 cat_name\r(cat) cat.");
+    SendMessage(edit, EM_SETSEL, 0, 3);
+    int oldTop = editTop();
+    keyDown('F', false, 2);
+    if (finder.sensitive)
+        finder.invoke(FindBar::Case);
+    verify(finder.matches.size() == 8, "literal substring matches");
+    finder.invoke(FindBar::Whole);
+    pump();
+    verify(finder.matches.size() == 4 && finder.current == 0, "whole word boundaries");
+    verify(editTop() == oldTop && finder.bounds().left > px(200), "find floats at right");
+    RECT panelRect = finder.bounds();
+    POINT buttonPoint{panelRect.right - px(16), panelRect.top + px(20)};
+    auto editorContains = [&] {
+        POINT local = buttonPoint;
+        MapWindowPoints(win, edit, &local, 1);
+        HRGN r = CreateRectRgn(0, 0, 0, 0);
+        bool inside = GetWindowRgn(edit, r) != ERROR && PtInRegion(r, local.x, local.y);
+        DeleteObject(r);
+        return inside;
+    };
+    verify(!editorContains() && findHit(hits, buttonPoint) == FindBar::Close, "floating button hit");
+    snap(win, L"findRight");
+    finder.invoke(FindBar::Case);
+    verify(finder.matches.size() == 3, "whole and case combined");
+    finder.invoke(FindBar::Expand);
+    SetWindowText(replaceInput, L"dog");
+    pump();
+    snap(win, L"replaceRight");
+    finder.invoke(FindBar::All);
+    verify(document() == L"dog scatter CAT\r猫cat cat2 cat_name\r(dog) dog.", "whole word replace");
+    finder.close();
+    pump();
+    verify(editorContains(), "restore editor after find");
+    SendMessage(edit, EM_SETSEL, 0, -1);
+    SendMessage(edit, EM_REPLACESEL, TRUE, (LPARAM)L"1234567890 1234567890 1234567890 cat.");
+    SendMessage(edit, EM_SETSEL, 33, 36);
+    keyDown('F', false, 2);
+    pump();
+    verify(finder.current == 0 && px(editTop()) >= finder.bounds().bottom, "expose covered first line match");
+    finder.close();
+    verify(editTop() == oldTop, "restore after covered match");
     auto gdi = GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
     for (int i = 0; i < 20; i++) {
         openSettings();

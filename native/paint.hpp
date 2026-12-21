@@ -12,7 +12,7 @@ int editLeft() {
     return leftEdge() + gutter() + 6;
 }
 int editTop() {
-    return top() + (db.mini ? 3 : 10);
+    return top() + finder.space() + (db.mini || finder.space() ? 3 : 10);
 }
 int fieldPos() {
     if (editingName && !renameTarget.empty() && height(win) >= 220)
@@ -48,7 +48,9 @@ void drawFrame(HDC dc, HWND h) {
     fill(dc, r, square ? bg : rule);
     if (!square) {
         InflateRect(&r, -1, -1);
-        fill(dc, r, bg, cornerRadius - 1);
+        fill(dc, r, bg);
+        cornerMask().forEachInnerPixel(r.right + 1, r.bottom + 1,
+                                       [dc](int x, int y, COLORREF c, int) { SetPixelV(dc, x, y, c); });
     }
 }
 void layout() {
@@ -56,6 +58,7 @@ void layout() {
     const int ew = px(max(1, w - l - 7)), eh = px(max(1, bottom() - t - 5));
     MoveWindow(edit, px(l), px(t), ew, eh, TRUE);
     clipEditor();
+    finder.arrange();
     if (slide > 0)
         SetWindowPos(field, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
     int fieldY = fieldPos();
@@ -166,7 +169,7 @@ void drawLines(HDC dc) {
     if (!db.numbers)
         return;
     int left = leftEdge(), x = editLeft() - 6, y = editTop();
-    fill(dc, box(x, top() + 5, x + 1, bottom() - 5), rule);
+    fill(dc, box(x, top() + finder.space() + 5, x + 1, bottom() - 5), rule);
     int line = SendMessage(edit, EM_GETFIRSTVISIBLELINE, 0, 0);
     int pos = SendMessage(edit, EM_LINEINDEX, line, 0);
     int i = int(upper_bound(starts.begin(), starts.end(), pos) - starts.begin()) - 1;
@@ -275,8 +278,10 @@ void drawMain(HDC dc) {
     floatingButtons.clear();
     drawFrame(dc, win);
     header(dc, w);
-    footer(dc, w, h);
+    if (!finder.compact())
+        footer(dc, w, h);
     drawLines(dc);
     drawTracks(dc);
+    finder.draw(dc);
     drawDrawer(dc);
 }

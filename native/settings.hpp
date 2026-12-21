@@ -194,7 +194,7 @@ void drawSettings(HDC dc) {
                 308, y, 184);
         }
         label(dc, L"笔记窗口内", box(114, 161, 400, 190), ink, boldFont);
-        tip(L"Ctrl + F 打开搜索，再按一次收起。", 239);
+        tip(L"按笔记管理快捷键展开或收起列表。", 239);
         tip(L"点击按键，再按 Ctrl 或 Alt 搭配字母、数字、功能键或空格。", 280);
         tip(L"可加 Shift，按 Esc 取消。", 304);
         break;
@@ -430,7 +430,7 @@ void recordKey(Key k) {
             invalidate(settings);
             return;
         }
-    if (k.mod == 2 && wcschr(L"ACFNSVXYZ", k.vk))
+    if (k.mod == 2 && wcschr(L"ACFHNSVXYZ", k.vk))
         warn(L"此组合已用于编辑或笔记操作。");
     else if (which == 2)
         db.keys[2] = k;

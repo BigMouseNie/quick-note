@@ -5,25 +5,50 @@
 constexpr int cornerRadius = 10;
 struct CornerMask {
     int radius = px(cornerRadius);
-    vector<BYTE> coverage;
+    vector<BYTE> coverage, interior;
     vector<int> inset;
-    CornerMask() : coverage(radius * radius), inset(radius, 0) {
-        constexpr int samples = 8;
+    CornerMask() : coverage(radius * radius), interior(radius * radius), inset(radius, 0) {
+        constexpr int samples = 16;
         int diameter = 2 * radius * samples;
         for (int y = 0; y < radius; y++)
             for (int x = 0; x < radius; x++) {
-                int inside = 0;
+                int inside = 0, inner = 0;
+                const int innerDiameter = diameter - 2 * samples;
                 for (int j = 0; j < samples; j++)
                     for (int i = 0; i < samples; i++) {
                         int dx = diameter - 2 * (x * samples + i) - 1,
                             dy = diameter - 2 * (y * samples + j) - 1;
-                        inside += dx * dx + dy * dy <= diameter * diameter;
+                        int distance = dx * dx + dy * dy;
+                        inside += distance <= diameter * diameter;
+                        inner += distance <= innerDiameter * innerDiameter;
                     }
                 int a = (inside * 255 + samples * samples / 2) / (samples * samples);
                 coverage[y * radius + x] = BYTE(a);
+                interior[y * radius + x] = BYTE((inner * 255 + samples * samples / 2) / (samples * samples));
                 if (a != 255)
                     inset[y] = x + 1;
             }
+    }
+    // Both contours share a center. The border is exactly one device
+    // pixel wide even when the logical radius rounds at fractional DPI.
+    template <class Fn> void forEachInnerPixel(int w, int h, Fn visit) const {
+        if (w < 2 * radius || h < 2 * radius)
+            return;
+        for (int y = 1; y < radius; ++y) {
+            for (int x = max(1, inset[y]); x < radius; ++x) {
+                int k = interior[y * radius + x];
+                if (k == 255)
+                    break;
+                auto mix = [k](int border, int paper) {
+                    return (border * (255 - k) + paper * k + 127) / 255;
+                };
+                auto c = RGB(mix(GetRValue(rule), GetRValue(bg)), mix(GetGValue(rule), GetGValue(bg)),
+                             mix(GetBValue(rule), GetBValue(bg)));
+                for (int col : {x, w - 1 - x})
+                    for (int row : {y, h - 1 - y})
+                        visit(col, row, c, 255 - k);
+            }
+        }
     }
     HRGN region(int w, int h) const {
         HRGN result = CreateRectRgn(0, 0, w, h);

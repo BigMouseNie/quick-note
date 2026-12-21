@@ -41,8 +41,9 @@ struct EditorCaret {
         owner = nullptr;
     }
     bool position(HWND h, RECT &r, bool &visible) {
-        if ((h != edit && h != field) || composing || pass || !IsWindowEnabled(win) || IsIconic(win) ||
-            !IsWindowVisible(h) || (h == edit && drawer))
+        if ((h != edit && h != field && h != findInput && h != replaceInput) || composing || pass ||
+            !IsWindowEnabled(win) || IsIconic(win) || !IsWindowVisible(h) ||
+            (h == edit && (drawer || columnActive)))
             return false;
         GUITHREADINFO info{};
         info.cbSize = sizeof(info);
@@ -69,6 +70,11 @@ struct EditorCaret {
             bounds.left = px(slide);
         if (!IntersectRect(&r, &r, &bounds))
             return false;
+        if (h == edit) {
+            RECT panel = findBounds(), overlap{};
+            if (IntersectRect(&overlap, &r, &panel))
+                return false;
+        }
         MapWindowPoints(win, nullptr, (POINT *)&r, 2);
         return true;
     }

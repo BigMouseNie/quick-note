@@ -4,14 +4,15 @@
 
 ## 编译与验证
 
-使用带有 x64 MinGW-w64 的 PowerShell，确保 `g++` 和 `windres` 在 PATH 中。在仓库根目录执行以下命令。开发环境使用 GCC 16.1。
+安装 x64 MinGW-w64，确保 `g++` 和 `windres` 在 PATH 中。在仓库根目录执行以下命令。开发环境使用 GCC 16.1。
 
 ```powershell
-.\build.ps1
-.\test.ps1
+.\build.cmd
 ```
 
-构建产物为 `artifacts\native\QuickNote.exe`。测试脚本重新编译，使用独立的 `test-*` 目录生成示例笔记和界面截图，覆盖笔记读写、自动保存、搜索与重命名、冲突恢复、长文本滚动、主题、设置和窗口状态等。测试不会替换工作目录中的程序。
+在 PowerShell 或 CMD 中都可以执行 `.\build.cmd`。如果系统禁止运行 PowerShell 脚本，请明确写出 `.cmd` 后缀，无需修改执行策略。允许脚本时，仍可用 `.\build.ps1` 构建或用 `.\test.ps1` 运行回归测试。
+
+构建产物为 `artifacts\native\QuickNote.exe`。测试脚本重新编译，使用独立的 `test-*` 目录生成示例笔记和界面截图，覆盖笔记读写、自动保存、搜索与重命名、冲突恢复、长文本滚动与视口恢复、多行缩进、矩形选区、全字匹配与替换撤销、主题、设置和窗口状态等。测试不会替换工作目录中的程序。
 
 ## 图标资源
 
