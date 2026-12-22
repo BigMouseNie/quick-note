@@ -6,11 +6,11 @@ void chooseTheme(int index);
 struct AppearanceList {
     int id = 0, first = 0, cursor = -1;
     static constexpr int step = 25;
-    RECT anchor(int control) const { return control == 9 ? box(300, 80, 492, 108) : box(205, 119, 398, 147); }
+    RECT anchor(int control) const { return control == 9 ? box(300, 80, 492, 108) : box(205, 118, 398, 146); }
     int count() const { return int(id == 9 ? themes.size() : fonts.size()); }
     int current() const { return id == 9 ? db.theme : chosen; }
     int visible() const { return min(count(), id == 9 ? 9 : 7); }
-    int startY() const { return id == 9 ? 112 : 151; }
+    int startY() const { return id == 9 ? 112 : 150; }
     RECT bounds() const {
         auto r = anchor(id);
         r.top = px(startY());

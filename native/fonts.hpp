@@ -41,6 +41,10 @@ void initFonts() {
         if (db.font == fonts[i].key)
             chosen = int(i);
 }
+void applyTextFormat(CHARFORMAT2W &format) {
+    SendMessage(edit, EM_SETCHARFORMAT, SCF_ALL, (LPARAM)&format);
+    SendMessage(edit, EM_SETCHARFORMAT, SCF_DEFAULT, (LPARAM)&format);
+}
 void applyFont() {
     int size = min(db.size, clamp(db.size - 2, 14, 24));
     auto numbers = font(L"Segoe UI", size);
@@ -66,8 +70,7 @@ void applyFont() {
     format.crTextColor = ink;
     format.yHeight = db.size * 15;
     lstrcpyn(format.szFaceName, fonts[chosen].name.c_str(), LF_FACESIZE);
-    SendMessage(edit, EM_SETCHARFORMAT, SCF_ALL, (LPARAM)&format);
-    SendMessage(edit, EM_SETCHARFORMAT, SCF_DEFAULT, (LPARAM)&format);
+    applyTextFormat(format);
     SendMessage(edit, EM_SETTARGETDEVICE, 0, db.wrap ? 0 : 1);
     SendMessage(edit, EM_SHOWSCROLLBAR, SB_HORZ, !db.wrap);
     invalidate(field);

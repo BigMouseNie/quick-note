@@ -1,10 +1,12 @@
 #pragma once
-void replaceRange(LONG from, LONG to, const S &value, LONG a, LONG b);
+void replaceRange(LONG from, LONG to, const S &value, LONG a, LONG b, bool scroll = true);
 struct FindBar {
+    HWND surface{};
+    static LRESULT CALLBACK panelProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
     enum Command { Case = 40, Whole, Previous, Next, Expand, Close, Replace, All };
     bool visible = false, expanded = false, sensitive = false, whole = false, busy = false;
     vector<int> matches;
-    int length = 0, current = -1, replaced = -1;
+    int length = 0, current = -1;
     int rowHeight() const { return height(win) < 200 ? 29 : 34; }
     bool reserve = false;
     int panelHeight() const { return rowHeight() * (expanded ? 2 : 1) + 6; }
@@ -26,15 +28,15 @@ struct FindBar {
         SendMessage(edit, EM_EXGETSEL, 0, (LPARAM)&range);
         return range;
     }
-    void scan() {
+    bool highlighting() const { return visible && !matches.empty() && !busy; }
+    void scan(S data) {
+        invalidate(edit);
         matches.clear();
         current = -1;
-        replaced = -1;
         S query = text(findInput);
         length = int(query.size());
         if (!length)
             return;
-        S data = document();
         if (!sensitive) {
             CharLowerBuffW(data.data(), DWORD(data.size()));
             CharLowerBuffW(query.data(), DWORD(query.size()));
@@ -54,12 +56,15 @@ struct FindBar {
             return;
         auto r = selection();
         auto it = lower_bound(matches.begin(), matches.end(), r.cpMin);
+        int old = current;
         current = it != matches.end() && *it == r.cpMin && r.cpMax - r.cpMin == length
                       ? int(it - matches.begin())
                       : -1;
+        if (old != current)
+            invalidate(edit);
     }
-    void reveal();
-    void seek(int start, bool backwards = false) {
+    void reveal(bool center = false);
+    void seek(int start, bool backwards = false, bool center = false) {
         if (!matches.empty()) {
             auto it = lower_bound(matches.begin(), matches.end(), start);
             if (backwards)
@@ -69,7 +74,8 @@ struct FindBar {
             current = int(it - matches.begin());
             SendMessage(edit, EM_SETSEL, *it, *it + length);
             SendMessage(edit, EM_SCROLLCARET, 0, 0);
-            reveal();
+            reveal(center);
+            invalidate(edit);
         }
         paint();
     }
@@ -78,7 +84,7 @@ struct FindBar {
             return;
         auto r = selection();
         bool hadMatch = current >= 0;
-        scan();
+        scan(GetWindowTextLength(findInput) ? document() : S{});
         if (hadMatch && matches.empty())
             SendMessage(edit, EM_SETSEL, r.cpMin, r.cpMin);
         seek(r.cpMin);
@@ -87,8 +93,10 @@ struct FindBar {
         if (!visible)
             return;
         visible = expanded = reserve = false;
+        invalidate(edit);
         vector<int>().swap(matches);
         current = -1;
+        ShowWindow(surface, SW_HIDE);
         ShowWindow(findInput, SW_HIDE);
         ShowWindow(replaceInput, SW_HIDE);
         layout();
@@ -113,10 +121,16 @@ struct FindBar {
         if (expanded)
             ShowWindow(replaceInput, SW_SHOW);
         busy = false;
-        changed();
+        // Opening the bar highlights the existing selection without navigating.
+        scan(GetWindowTextLength(findInput) ? document() : S{});
+        syncSelection();
         HWND target = replace && length ? replaceInput : findInput;
         SetFocus(target);
         SendMessage(target, EM_SETSEL, 0, -1);
+    }
+    void replaceInPlace(int from, int to, const S &output, int replacementSize);
+    S resultCount() const {
+        return length ? to_wstring(current + 1) + L"/" + to_wstring(matches.size()) : S{};
     }
     void replace(bool all) {
         if (matches.empty() || pass)
@@ -149,18 +163,22 @@ struct FindBar {
             output = value;
         int after = from + int(output.size());
         busy = true;
-        replaceRange(from, to, output, after, after);
+        if (all)
+            replaceInPlace(from, to, output, int(value.size()));
+        else
+            replaceRange(from, to, output, after, after);
         busy = false;
-        scan();
+        scan(GetWindowTextLength(findInput) ? document() : S{});
         if (all) {
-            replaced = count;
+            syncSelection();
             paint();
+            UpdateWindow(win);
+            UpdateWindow(surface);
         } else
             seek(after);
     }
     void invoke(int id) {
         auto r = selection();
-        replaced = -1;
         switch (id) {
         case Case:
             sensitive = !sensitive;
@@ -171,10 +189,10 @@ struct FindBar {
             changed();
             break;
         case Previous:
-            seek(r.cpMin, true);
+            seek(r.cpMin, true, true);
             break;
         case Next:
-            seek(r.cpMax);
+            seek(r.cpMax, false, true);
             break;
         case Expand:
             expanded = !expanded;
@@ -199,7 +217,7 @@ struct FindBar {
         bool narrow = right - left < 310;
         int unit = narrow ? 21 : 25;
         int start = left + (narrow ? 19 : 23);
-        int end = right - 5 - 3 * unit - (narrow ? 36 : 57);
+        int end = right - 5 - 3 * unit - (narrow ? 36 : 76);
         int fieldEnd = end - 2 * unit;
     };
     RECT bounds() const {
@@ -212,6 +230,9 @@ struct FindBar {
         if (!visible)
             return;
         Geometry g;
+        RECT area = bounds();
+        SetWindowPos(surface, HWND_TOP, area.left, area.top, area.right - area.left, area.bottom - area.top,
+                     SWP_NOACTIVATE | SWP_SHOWWINDOW);
         int y = g.y + 3 + (rowHeight() - 22) / 2;
         auto place = [&](HWND h, int top, int right) {
             SetWindowPos(h, HWND_TOP, px(g.start + 4), px(top), px(right - g.start - 7), px(22),
@@ -220,7 +241,7 @@ struct FindBar {
         place(findInput, y, g.fieldEnd);
         place(replaceInput, y + rowHeight(), g.end);
     }
-    void draw(HDC dc) {
+    void draw(HDC dc, bool registerHits = true) {
         if (!visible)
             return;
         Geometry g;
@@ -231,8 +252,8 @@ struct FindBar {
         int y = g.y + 3 + (rowHeight() - 26) / 2;
         auto btn = [&](int id, int left, int right, S name, S hint, bool active = false,
                        HFONT face = nullptr) {
-            button(dc, hits, id, box(left, y + 1, right, y + 25), name, active, face ? face : smallFont,
-                   hint);
+            button(dc, hits, id, box(left, y + 1, right, y + 25), name, active, face ? face : smallFont, hint,
+                   registerHits);
         };
         auto frame = [&](HWND input) {
             fill(dc, box(g.start, y, g.end, y + 26), GetFocus() == input ? accent : rule, 4);
@@ -245,16 +266,12 @@ struct FindBar {
         btn(Whole, g.end - g.unit, g.end - 1, L"ab", L"全字匹配", whole);
         int mid = g.end - g.unit / 2;
         fill(dc, box(mid - 7, y + 21, mid + 6, y + 22), whole ? accent : ink);
-        S count;
-        if (replaced >= 0)
-            count = L"✓ " + to_wstring(replaced);
-        else if (length)
-            count = to_wstring(current + 1) + L"/" + to_wstring(matches.size());
+        S count = resultCount();
         int x = g.right - 5 - 3 * g.unit;
         label(dc, count, box(g.end + 1, y, x - 1, y + 26), matches.empty() ? muted : ink, smallFont,
               DT_CENTER);
-        btn(Previous, x, x + g.unit, L"\uE74A", L"上一个  Shift + Enter", false, icons);
-        btn(Next, x + g.unit, x + 2 * g.unit, L"\uE74B", L"下一个  Enter", false, icons);
+        btn(Previous, x, x + g.unit, L"\uE74A", L"上一个  ↑ / Shift + Enter", false, icons);
+        btn(Next, x + g.unit, x + 2 * g.unit, L"\uE74B", L"下一个  ↓ / Enter", false, icons);
         btn(Close, x + 2 * g.unit, g.right - 5, L"\uE711", L"关闭查找  Esc", false, icons);
         if (expanded) {
             y += rowHeight();
@@ -265,3 +282,33 @@ struct FindBar {
         }
     }
 } finder;
+
+// A sibling above RichEdit keeps scrolling and selection repaints out of the bar.
+// Mouse hit testing stays with the existing main-window buttons and input controls.
+LRESULT CALLBACK FindBar::panelProc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    if (msg == WM_NCHITTEST)
+        return HTTRANSPARENT;
+    if (msg == WM_ERASEBKGND)
+        return TRUE;
+    if (msg == WM_PAINT) {
+        PAINTSTRUCT ps{};
+        HDC target = BeginPaint(h, &ps);
+        RECT r = finder.bounds();
+        int w = r.right - r.left, height = r.bottom - r.top;
+        if (w > 0 && height > 0) {
+            HDC dc = CreateCompatibleDC(target);
+            HBITMAP bitmap = CreateCompatibleBitmap(target, w, height);
+            auto old = SelectObject(dc, bitmap);
+            SetViewportOrgEx(dc, -r.left, -r.top, nullptr);
+            fill(dc, r, bg);
+            finder.draw(dc, false);
+            BitBlt(target, 0, 0, w, height, dc, r.left, r.top, SRCCOPY);
+            SelectObject(dc, old);
+            DeleteObject(bitmap);
+            DeleteDC(dc);
+        }
+        EndPaint(h, &ps);
+        return 0;
+    }
+    return DefSubclassProc(h, msg, wp, lp);
+}

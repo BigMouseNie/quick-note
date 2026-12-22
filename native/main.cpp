@@ -16,7 +16,7 @@ Store db;
 HINSTANCE app;
 HWND win, edit, field, findInput, replaceInput, settings, overlay, tooltip;
 HICON icon;
-HFONT ui, smallFont, boldFont, icons, body, numberFont, trayFont, trayKeyFont;
+HFONT ui, smallFont, boldFont, titleFont, icons, body, numberFont, trayFont, trayKeyFont;
 int digitWidth = 9;
 bool trailingBreak = false, columnActive = false;
 HBRUSH paper, soft;
@@ -160,8 +160,9 @@ vector<Hit> hits, options;
 POINT listPointer{-1, -1};
 int clickedTitle = -1;
 void button(HDC dc, vector<Hit> &out, int id, RECT r, S title, bool active = false, HFONT face = nullptr,
-            S hint = L"") {
-    out.push_back({id, r, hint});
+            S hint = L"", bool registerHit = true) {
+    if (registerHit)
+        out.push_back({id, r, hint});
     POINT p;
     GetCursorPos(&p);
     ScreenToClient(&out == &hits ? win : settings, &p);
@@ -293,11 +294,16 @@ int countWords(const S &s) {
             ++n;
     return n;
 }
-S document() {
+int indexedLength = 0, compositionStart = -1;
+int editorLength() {
     GETTEXTLENGTHEX count{GTL_NUMCHARS | GTL_PRECISE, 1200};
     auto n = SendMessage(edit, EM_GETTEXTLENGTHEX, (WPARAM)&count, 0);
     if (n < 0)
         throw runtime_error("length");
+    return int(n);
+}
+S document() {
+    int n = editorLength();
     S data(n + 1, 0);
     GETTEXTEX get{DWORD((n + 1) * 2), GT_DEFAULT, 1200, nullptr, nullptr};
     auto copied = SendMessage(edit, EM_GETTEXTEX, (WPARAM)&get, (LPARAM)data.data());
@@ -306,17 +312,19 @@ S document() {
     data.resize(n);
     return data;
 }
-void stats() {
+S stats() {
     auto s = document();
     words = countWords(s);
+    indexedLength = int(s.size());
     starts.assign(1, 0);
     trailingBreak = !s.empty() && (s.back() == L'\r' || s.back() == L'\n');
     for (size_t i = 0; i < s.size(); i++)
         if (s[i] == '\r' || s[i] == '\n')
             starts.push_back(int(i + 1));
     paint();
+    return s;
 }
-void layout();
+void layout(bool resizing = false);
 bool save() {
     KillTimer(win, Autosave);
     if (!dirty)
@@ -395,7 +403,7 @@ void refresh() {
     paint();
 }
 int top() {
-    return db.mini ? 16 : 39;
+    return db.mini ? (db.miniSnow ? 24 : 16) : 39;
 }
 int bottom() {
     if (finder.compact())
@@ -519,8 +527,20 @@ void confirm() {
 S menuNote;
 #include "paint.hpp"
 #include "editing.hpp"
-void FindBar::reveal() {
-    if (!visible || current < 0 || space())
+#include "highlights.hpp"
+void FindBar::reveal(bool center) {
+    if (!visible || current < 0)
+        return;
+    if (center) {
+        RECT client{};
+        GetClientRect(edit, &client);
+        int middle = max(0L, (client.bottom - editorRowHeight()) / 2);
+        auto start = charPoint(matches[current]);
+        // Relative character positions stay valid even while the native scrollbar
+        // still reports the old document length after a large replacement.
+        scrollToRow(start.y - charPoint(0).y - middle);
+    }
+    if (space())
         return;
     RECT panel = bounds();
     auto covered = [&]() {
@@ -539,19 +559,11 @@ void FindBar::reveal() {
         reserve = true;
         layout();
         SendMessage(edit, EM_SCROLLCARET, 0, 0);
+        if (center)
+            reveal(true);
     }
 }
 #include "note_menu.hpp"
-void popupItem(HMENU menu, int id, S s, bool checked = false) {
-    AppendMenu(menu, MF_STRING | (checked ? MF_CHECKED : 0), id, s.c_str());
-}
-int popup(HWND h, HMENU menu, POINT pt) {
-    SetForegroundWindow(h);
-    int id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, h, nullptr);
-    DestroyMenu(menu);
-    PostMessage(h, WM_NULL, 0, 0);
-    return id;
-}
 void runNoteAction(S name, int command) {
     switch (command) {
     case 1:
@@ -627,6 +639,8 @@ void applyWindow() {
     SetWindowPos(win, db.pin || pass ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
                  SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
     SendMessage(edit, EM_SETREADONLY, pass, 0);
+    if (finder.visible)
+        invalidate(edit);
     syncFieldHint();
     SetLayeredWindowAttributes(win, 0, BYTE(max(1, (alpha() * 255 + 50) / 100)), LWA_ALPHA);
     layout();
@@ -655,9 +669,7 @@ void showNote() {
     SetFocus(edit);
     if (restoreScroll) {
         restoreScroll = false;
-        auto current = viewportPosition();
-        if (current.x != hiddenScroll.x || current.y != hiddenScroll.y)
-            SendMessage(edit, EM_SETSCROLLPOS, 0, (LPARAM)&hiddenScroll);
+        restoreViewport(hiddenScroll);
         paint();
     }
 }
@@ -766,6 +778,8 @@ void render(HWND h, HDC target) {
     else
         drawMain(dc);
     BitBlt(target, 0, 0, r.right, r.bottom, dc, 0, 0, SRCCOPY);
+    if (h == win && finder.visible)
+        invalidate(finder.surface);
     if (transparent) {
         inkReady = presentInk(dc, static_cast<DWORD *>(bits), r.right, r.bottom);
         if (!inkReady)
@@ -981,8 +995,14 @@ int modifier() {
 bool keyDown(int k, bool repeat, int modifiers = modifier()) {
     if (trayPopup.handle)
         return trayPopup.key(k);
-    if (notePopup.handle)
+    if (notePopup.handle) {
+        if (!notePopup.recent.empty() && Key{modifiers, k} == db.keys[2]) {
+            if (!repeat)
+                notePopup.close();
+            return true;
+        }
         return notePopup.key(k);
+    }
     Key key{modifiers, k};
     if (settings) {
         if (appearanceList.id && appearanceList.key(k))
@@ -1000,12 +1020,12 @@ bool keyDown(int k, bool repeat, int modifiers = modifier()) {
                 dismiss();
             return true;
         }
-        if (settingPage == 4 && k == VK_TAB) {
+        if (settingPage == LayoutPrefs && k == VK_TAB) {
             focusAction = (focusAction + (key.mod & 4 ? -1 : 1) + actionCount) % actionCount;
             invalidate(settings);
             return true;
         }
-        if (settingPage == 4 && focusAction >= 0 && k >= VK_LEFT && k <= VK_DOWN) {
+        if (settingPage == LayoutPrefs && focusAction >= 0 && k >= VK_LEFT && k <= VK_DOWN) {
             for (int j = 0; j < 3; j++) {
                 auto &g = db.group[j];
                 auto it = find(g.begin(), g.end(), actions[focusAction]);
@@ -1022,7 +1042,7 @@ bool keyDown(int k, bool repeat, int modifiers = modifier()) {
             return true;
         }
         if (k == VK_TAB) {
-            settingPage = (settingPage + (key.mod & 4 ? 5 : 1)) % 6;
+            settingPage = (settingPage + (key.mod & 4 ? TabCount - 1 : 1)) % TabCount;
             invalidate(settings);
             return true;
         }
@@ -1056,6 +1076,10 @@ bool keyDown(int k, bool repeat, int modifiers = modifier()) {
             return true;
         }
         if (finder.input() && (key.mod == 0 || key.mod == 4) && !editorCaret.composing) {
+            if (!key.mod && (k == VK_UP || k == VK_DOWN)) {
+                finder.invoke(k == VK_UP ? FindBar::Previous : FindBar::Next);
+                return true;
+            }
             if (k == VK_RETURN) {
                 finder.invoke(GetFocus() == replaceInput ? FindBar::Replace
                               : key.mod                  ? FindBar::Previous
@@ -1100,7 +1124,7 @@ bool keyDown(int k, bool repeat, int modifiers = modifier()) {
     }
     if (key == db.keys[2]) {
         if (!repeat)
-            setDrawer(!drawer);
+            notePopup.openRecent();
         return true;
     }
     if (key.mod == 2) {
@@ -1157,6 +1181,20 @@ bool keyDown(int k, bool repeat, int modifiers = modifier()) {
 }
 int wheel = 0;
 LRESULT CALLBACK editProc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    // Ignore the entire gesture before RichEdit can move the caret or change the selection.
+    if (msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP || msg == WM_RBUTTONDBLCLK || msg == WM_CONTEXTMENU)
+        return 0;
+    if (ready && msg == WM_VSCROLL && verticalCommand(LOWORD(wp)))
+        return 0;
+    if (msg == WM_IME_STARTCOMPOSITION) {
+        CHARRANGE selection{};
+        SendMessage(h, EM_EXGETSEL, 0, (LPARAM)&selection);
+        compositionStart = selection.cpMin;
+    }
+    if (msg == WM_SETCURSOR && LOWORD(lp) == HTCLIENT) {
+        SetCursor(textPointer.get());
+        return TRUE;
+    }
     if (msg == WM_LBUTTONDOWN && drawer && leftEdge() == 0) {
         setDrawer(false);
         return 0;
@@ -1171,18 +1209,20 @@ LRESULT CALLBACK editProc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWOR
             column.finish();
         return 0;
     }
-    if (column.active()) {
-        if (msg == WM_PAINT && alpha() == 100) {
-            PAINTSTRUCT ps{};
-            HDC dc = BeginPaint(h, &ps);
-            DefSubclassProc(h, WM_PRINTCLIENT, (WPARAM)dc, PRF_CLIENT | PRF_ERASEBKGND);
-            {
-                Gdiplus::Graphics graphics(dc);
-                column.draw(graphics, {});
-            }
-            EndPaint(h, &ps);
-            return 0;
+    if ((column.active() || finder.highlighting()) && alpha() == 100 && msg == WM_PAINT) {
+        PAINTSTRUCT ps{};
+        HDC dc = BeginPaint(h, &ps);
+        DefSubclassProc(h, WM_PRINTCLIENT, (WPARAM)dc, PRF_CLIENT | PRF_ERASEBKGND);
+        {
+            Gdiplus::Graphics g(dc);
+            drawMatches(g, {});
+            if (column.active())
+                column.draw(g, {});
         }
+        EndPaint(h, &ps);
+        return 0;
+    }
+    if (column.active()) {
         if (msg == WM_COPY || msg == WM_CUT) {
             if (column.copy() && msg == WM_CUT)
                 column.replace(L"");
@@ -1215,29 +1255,6 @@ LRESULT CALLBACK editProc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWOR
             return 0;
         }
     }
-    if (msg == WM_CONTEXTMENU) {
-        POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-        if (pt.x == -1 && pt.y == -1) {
-            GetCaretPos(&pt);
-            ClientToScreen(h, &pt);
-        }
-        HMENU menu = CreatePopupMenu();
-        popupItem(menu, WM_UNDO, L"撤销\tCtrl+Z");
-        popupItem(menu, EM_REDO, L"重做\tCtrl+Y");
-        AppendMenu(menu, MF_SEPARATOR, 0, nullptr);
-        popupItem(menu, WM_CUT, L"剪切\tCtrl+X");
-        popupItem(menu, WM_COPY, L"复制\tCtrl+C");
-        popupItem(menu, WM_PASTE, L"粘贴\tCtrl+V");
-        popupItem(menu, WM_CLEAR, L"删除");
-        AppendMenu(menu, MF_SEPARATOR, 0, nullptr);
-        popupItem(menu, 1, L"全选\tCtrl+A");
-        int command = popup(win, menu, pt);
-        if (command == 1)
-            SendMessage(h, EM_SETSEL, 0, -1);
-        else if (command)
-            SendMessage(h, command, 0, 0);
-        return 0;
-    }
     if (msg == WM_MOUSEWHEEL) {
         int delta = GET_WHEEL_DELTA_WPARAM(wp);
         if ((GET_KEYSTATE_WPARAM(wp) & (MK_CONTROL | MK_SHIFT)) == MK_CONTROL) {
@@ -1258,8 +1275,18 @@ LRESULT CALLBACK editProc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWOR
             paint();
             return 0;
         }
+        if (!(GET_KEYSTATE_WPARAM(wp) & (MK_CONTROL | MK_SHIFT))) {
+            scrollWheel(delta);
+            return 0;
+        }
     }
     auto result = DefSubclassProc(h, msg, wp, lp);
+    if (msg == WM_MOUSEMOVE && !pass && !(wp & MK_LBUTTON))
+        SetCursor(textPointer.get());
+    if (msg == WM_IME_ENDCOMPOSITION || msg == WM_KILLFOCUS)
+        compositionStart = -1;
+    if (msg == WM_IME_COMPOSITION || msg == WM_IME_ENDCOMPOSITION)
+        paint();
     if (msg == WM_SIZE && ready && h == edit) {
         clipEditor();
         paint();
@@ -1420,7 +1447,7 @@ LRESULT CALLBACK windowProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case WM_MOVE:
             if (!IsIconic(h) && m == WM_SIZE) {
                 shapeWindow(h);
-                layout();
+                layout(true);
                 finder.reveal();
             }
             syncOverlay();
@@ -1433,8 +1460,7 @@ LRESULT CALLBACK windowProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             break;
         case WM_SETTINGCHANGE:
             if (db.theme == 2) {
-                palette();
-                applyFont();
+                chooseTheme(db.theme);
                 applyWindow();
                 invalidate(settings);
             }
@@ -1456,9 +1482,9 @@ LRESULT CALLBACK windowProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 dirty = true;
                 status = L"待保存";
                 int g = gutter();
-                stats();
+                auto data = stats();
                 if (finder.visible && !finder.busy) {
-                    finder.scan();
+                    finder.scan(move(data));
                     finder.syncSelection();
                 }
                 if (g != gutter() || db.mini)
@@ -1485,7 +1511,7 @@ LRESULT CALLBACK windowProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 auto cr = ((SELCHANGE *)l)->chrg;
                 caret = max(0L, cr.cpMax);
                 selectedWords = 0;
-                if (cr.cpMax > cr.cpMin) {
+                if (!finder.busy && cr.cpMax > cr.cpMin) {
                     S s(size_t(cr.cpMax - cr.cpMin) * 2 + 2, 0);
                     int len = SendMessage(edit, EM_GETSELTEXT, 0, (LPARAM)s.data());
                     if (len > 0) {
@@ -1625,9 +1651,6 @@ LRESULT CALLBACK windowProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             notePopup.close();
             hideNote();
             return 0;
-        case WM_APP + 10:
-            quit();
-            return 0;
         case WM_DESTROY:
             break;
         }
@@ -1641,7 +1664,7 @@ LRESULT CALLBACK windowProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 void cleanup() {
     if (tray.cbSize)
         Shell_NotifyIcon(NIM_DELETE, &tray);
-    for (auto f : {ui, smallFont, boldFont, icons, body, numberFont, trayFont, trayKeyFont})
+    for (auto f : {ui, smallFont, boldFont, titleFont, icons, body, numberFont, trayFont, trayKeyFont})
         DeleteObject(f);
     DeleteObject(soft);
     DeleteObject(paper);
@@ -1666,6 +1689,7 @@ void launch(bool hidden, bool full, RECT r) {
     smallFont = font(L"Microsoft YaHei UI", 12);
     trayFont = font(L"Microsoft YaHei UI", 11);
     trayKeyFont = font(L"Segoe UI", 10);
+    titleFont = font(L"Microsoft YaHei", 15);
     boldFont = font(L"Microsoft YaHei UI", 14, 600);
     icons = font(L"Segoe MDL2 Assets", 14);
     palette();
@@ -1680,11 +1704,16 @@ void launch(bool hidden, bool full, RECT r) {
                              CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, win, nullptr, app,
                              nullptr);
     edit = CreateWindowEx(0, MSFTEDIT_CLASS, L"",
-                          WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE | ES_AUTOVSCROLL |
-                              ES_AUTOHSCROLL | ES_WANTRETURN | ES_NOHIDESEL,
+                          WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_VSCROLL | WS_HSCROLL |
+                              ES_DISABLENOSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_AUTOHSCROLL |
+                              ES_WANTRETURN | ES_NOHIDESEL,
                           0, 0, 1, 1, win, (HMENU)101, app, nullptr);
     field =
         CreateWindowEx(0, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 1, 1, win, (HMENU)102, app, nullptr);
+    finder.surface =
+        CreateWindowEx(0, L"STATIC", L"", WS_CHILD | WS_CLIPSIBLINGS, 0, 0, 1, 1, win, nullptr, app, nullptr);
+    if (!finder.surface || !SetWindowSubclass(finder.surface, FindBar::panelProc, 1, 0))
+        throw runtime_error("find surface");
     auto makeInput = [](int id) {
         HWND h = CreateWindowEx(0, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 1, 1, win,
                                 (HMENU)(INT_PTR)id, app, nullptr);
@@ -1842,9 +1871,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR args, int) {
                     }
                     if ((msg.message == WM_KEYUP || msg.message == WM_SYSKEYUP) && msg.wParam == VK_CONTROL)
                         cycle.clear();
-                    if ((msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) &&
-                        keyDown(int(msg.wParam), msg.lParam & (1 << 30)))
-                        continue;
+                    if (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) {
+                        int vk = int(msg.wParam);
+                        // An IME can replace the virtual key before dispatch.
+                        if (settings && record >= 0 && vk == VK_PROCESSKEY)
+                            vk = MapVirtualKey((msg.lParam >> 16) & 255, MAPVK_VSC_TO_VK);
+                        if (keyDown(vk, msg.lParam & (1 << 30)))
+                            continue;
+                    }
                     TranslateMessage(&msg);
                     DispatchMessage(&msg);
                 }

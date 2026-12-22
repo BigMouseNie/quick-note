@@ -55,6 +55,9 @@ struct InkBlend {
 };
 void printChildren(HDC dc) {
     for (HWND child : {edit, field, findInput, replaceInput}) {
+        // Composite the opaque panel after all editor drawing, before the fields.
+        if (child == findInput && finder.visible)
+            finder.draw(dc, false);
         if (!IsWindowVisible(child))
             continue;
         RECT r;
@@ -66,9 +69,18 @@ void printChildren(HDC dc) {
             RECT panel = finder.bounds();
             ExcludeClipRect(dc, panel.left, panel.top, panel.right, panel.bottom);
         }
+        if (child == findInput || child == replaceInput)
+            fill(dc, r, bg);
         SetViewportOrgEx(dc, r.left, r.top, nullptr);
         SendMessage(child, WM_PRINTCLIENT, (WPARAM)dc, PRF_CLIENT | PRF_ERASEBKGND);
         RestoreDC(dc, saved);
+        if (child == edit && alpha() == 100 && finder.highlighting()) {
+            Gdiplus::Graphics g(dc);
+            g.SetClip(Gdiplus::Rect(r.left, r.top, r.right - r.left, r.bottom - r.top));
+            RECT area = finder.bounds();
+            g.ExcludeClip(Gdiplus::Rect(area.left, area.top, area.right - area.left, area.bottom - area.top));
+            drawMatches(g, {r.left, r.top});
+        }
     }
 }
 bool presentInk(HDC dc, DWORD *pixels, int w, int h) {
@@ -100,36 +112,11 @@ bool presentInk(HDC dc, DWORD *pixels, int w, int h) {
     int numberStart = px(leftEdge()), numberEnd = px(editLeft() - 6);
     int footerTop = finder.compact() ? h : h - px(28);
 
-    // RichEdit uses a blended selection colour when focus is in the find bar.
-    // Preserve its RGB instead of interpreting the highlight as glyph coverage.
-    POINT matchStart{}, matchEnd{};
-    int matchHeight = 0;
-    if (finder.visible && finder.current >= 0) {
-        int cp = finder.matches[finder.current];
-        matchStart = charPoint(cp);
-        matchEnd = charPoint(cp + finder.length);
-        int line = SendMessage(edit, EM_EXLINEFROMCHAR, 0, cp);
-        int next = SendMessage(edit, EM_LINEINDEX, line + 1, 0);
-        if (next >= 0)
-            matchHeight = charPoint(next).y - matchStart.y;
-        if (matchHeight <= 0 || matchHeight > px(db.size * 2)) {
-            auto old = SelectObject(dc, body);
-            TEXTMETRIC tm{};
-            GetTextMetrics(dc, &tm);
-            SelectObject(dc, old);
-            matchHeight = tm.tmHeight;
-        }
-        MapWindowPoints(edit, win, &matchStart, 1);
-        MapWindowPoints(edit, win, &matchEnd, 1);
-    }
     RECT findArea = finder.bounds();
     int radius = px(7);
     int xEnd = px(slide), yStart = px(top()), yEnd = px(bottom());
     for (int y = 0; y < h; y++) {
         bool row = y >= editor.top && y < editor.bottom;
-        bool match = row && matchHeight && y >= matchStart.y && y < matchEnd.y + matchHeight;
-        int matchLeft = y < matchStart.y + matchHeight ? max(editor.left, matchStart.x) : editor.left;
-        int matchRight = y >= matchEnd.y ? min(editor.right, matchEnd.x) : editor.right;
         for (int x = 0; x < w; x++, pixels++) {
             DWORD c = *pixels & 0xffffff;
             if (x >= findArea.left && x < findArea.right && y >= findArea.top && y < findArea.bottom) {
@@ -143,12 +130,8 @@ bool presentInk(HDC dc, DWORD *pixels, int w, int h) {
                 *pixels = (DWORD(coverage) << 24) |
                           RGB(GetRValue(c) * coverage / 255, GetGValue(c) * coverage / 255,
                               GetBValue(c) * coverage / 255);
-            } else if (match && x >= matchLeft && x < matchRight && (y - matchStart.y + 1) % matchHeight == 0)
-                *pixels = rgbPixel(accent) | 0xff000000;
-            else if (c == blend.base)
+            } else if (c == blend.base)
                 *pixels = 0;
-            else if (match && x >= matchLeft && x < matchRight)
-                *pixels = c | 0xff000000;
             else if (x >= input.left && x < input.right && y >= input.top && y < input.bottom)
                 *pixels = hint ? cue.glyph(c) : blend.pixel(c, true);
             else if (x >= passBounds.left && x < passBounds.right && y >= passBounds.top &&
@@ -174,7 +157,7 @@ bool presentInk(HDC dc, DWORD *pixels, int w, int h) {
             originPixels[y * w + x] = frame.coverage(k, rgbPixel(c));
         });
     }
-    if (column.active()) {
+    if (column.active() || finder.highlighting()) {
         Gdiplus::Bitmap image(w, h, w * 4, PixelFormat32bppPARGB, reinterpret_cast<BYTE *>(originPixels));
         Gdiplus::Graphics g(&image);
         g.SetClip(
@@ -184,7 +167,9 @@ bool presentInk(HDC dc, DWORD *pixels, int w, int h) {
         if (finder.visible)
             g.ExcludeClip(Gdiplus::Rect(findArea.left, findArea.top, findArea.right - findArea.left,
                                         findArea.bottom - findArea.top));
-        column.draw(g, offset);
+        drawMatches(g, offset);
+        if (column.active())
+            column.draw(g, offset);
     }
     if (!floatingButtons.empty()) {
         Gdiplus::Bitmap headerBitmap(w, min(h, px(38)), w * 4, PixelFormat32bppPARGB,

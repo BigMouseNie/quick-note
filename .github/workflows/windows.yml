@@ -22,4 +22,5 @@ jobs:
             Get-Command g++, windres -ErrorAction Stop
           }
       - name: Build QuickNote and run Win32 regression tests
-        run: ./test.ps1
+        shell: cmd
+        run: test.cmd

@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
-& "$PSScriptRoot\build.ps1"
+& "$PSScriptRoot\build.cmd" "$PSScriptRoot\artifacts\native"
+if ($LASTEXITCODE) { throw "QuickNote build failed" }
 $folder = Join-Path $PSScriptRoot 'artifacts\native'
 $test = Start-Process -FilePath "$folder\QuickNote.exe" -ArgumentList '--self-test' -WindowStyle Hidden -PassThru
 if (!$test.WaitForExit(45000)) {

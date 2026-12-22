@@ -1,13 +1,39 @@
 #pragma once
 // RichEdit uses UTF-16 offsets and a single CR for each paragraph.
-void replaceRange(LONG from, LONG to, const S &value, LONG a, LONG b) {
+void replaceRange(LONG from, LONG to, const S &value, LONG a, LONG b, bool scroll) {
     SendMessage(edit, EM_STOPGROUPTYPING, 0, 0);
     SendMessage(edit, EM_SETSEL, from, to);
     SendMessage(edit, EM_REPLACESEL, TRUE, (LPARAM)value.c_str());
     SendMessage(edit, EM_SETSEL, a, b);
     SendMessage(edit, EM_STOPGROUPTYPING, 0, 0);
-    SendMessage(edit, EM_SCROLLCARET, 0, 0);
+    if (scroll)
+        SendMessage(edit, EM_SCROLLCARET, 0, 0);
     paint();
+}
+void FindBar::replaceInPlace(int from, int to, const S &output, int replacementSize) {
+    // Translate old UTF-16 offsets through the non-overlapping replacements.
+    auto mapped = [&](int cp) {
+        auto it = lower_bound(matches.begin(), matches.end(), cp);
+        auto n = it - matches.begin();
+        if (n && cp < it[-1] + length)
+            return int(it[-1] + (n - 1) * (replacementSize - length) + min(cp - it[-1], replacementSize));
+        return int(cp + n * (replacementSize - length));
+    };
+    auto selected = selection();
+    int cursor = mapped(selected.cpMax);
+    POINT view = viewportPosition();
+    int first = SendMessage(edit, EM_GETFIRSTVISIBLELINE, 0, 0);
+    int anchor = max(0L, LONG(SendMessage(edit, EM_LINEINDEX, first, 0)));
+    auto offset = charPoint(anchor).y;
+    int newAnchor = mapped(anchor);
+    // Hide RichEdit's temporary selection of the entire replacement range.
+    SendMessage(edit, WM_SETREDRAW, FALSE, 0);
+    replaceRange(from, to, output, cursor, cursor, false);
+    SendMessage(edit, WM_SETREDRAW, TRUE, 0);
+    if (db.wrap)
+        view.y = max(0L, charPoint(newAnchor).y - charPoint(0).y - offset);
+    restoreViewport(view);
+    invalidate(edit);
 }
 int paragraph(int cp) {
     return int(upper_bound(starts.begin(), starts.end(), cp) - starts.begin()) - 1;
@@ -50,11 +76,6 @@ void indentLines(bool remove) {
         replaceRange(from, to, result, newA, newB);
 }
 
-POINT charPoint(int cp) {
-    POINT p{};
-    SendMessage(edit, EM_POSFROMCHAR, (WPARAM)&p, cp);
-    return p;
-}
 int charAt(POINT p) {
     return int(SendMessage(edit, EM_CHARFROMPOS, 0, (LPARAM)&p));
 }

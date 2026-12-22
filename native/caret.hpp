@@ -1,4 +1,48 @@
 #pragma once
+// A real mouse cursor stays opaque above the layered editor. Both edges
+// contrast with the desktop even when the note background is invisible.
+struct TextPointer {
+    HCURSOR handle{};
+    HCURSOR get() {
+        if (handle)
+            return handle;
+        int w = GetSystemMetrics(SM_CXCURSOR), h = GetSystemMetrics(SM_CYCURSOR);
+        BITMAPINFO info{};
+        auto &header = info.bmiHeader;
+        header.biSize = sizeof(header);
+        header.biWidth = w;
+        header.biHeight = -h;
+        header.biPlanes = 1;
+        header.biBitCount = 32;
+        void *pixels = nullptr;
+        HBITMAP color = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+        HBITMAP mask = CreateBitmap(w, h, 1, 1, nullptr);
+        if (color && mask) {
+            auto data = static_cast<DWORD *>(pixels);
+            int cx = w / 2, cy = h / 2, stem = max(2, MulDiv(w, 2, 32)), edge = max(1, MulDiv(w, 1, 32));
+            int half = max(4, h * 10 / 32), arm = max(3, w * 4 / 32);
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++) {
+                    int dx = abs(2 * (x - cx) + (stem % 2 == 0)), dy = abs(y - cy);
+                    auto inside = [&](int pad) {
+                        return dy <= half + pad &&
+                               (dx < stem + 2 * pad || (dx <= 2 * (arm + pad) && dy > half - stem - pad));
+                    };
+                    data[y * w + x] = inside(0) ? 0xff101010u : inside(edge) ? 0xffffffffu : 0;
+                }
+            ICONINFO cursor{FALSE, DWORD(cx), DWORD(cy), mask, color};
+            handle = CreateIconIndirect(&cursor);
+        }
+        DeleteObject(mask);
+        DeleteObject(color);
+        return handle ? handle : LoadCursor(nullptr, IDC_IBEAM);
+    }
+    ~TextPointer() {
+        if (handle)
+            DestroyCursor(handle);
+    }
+} textPointer;
+
 // Keep the control's caret for position, IME and accessibility. Draw just the
 // visible bar separately so window opacity never washes it out.
 constexpr UINT caretMsg = WM_APP + 11;

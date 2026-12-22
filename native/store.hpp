@@ -176,7 +176,7 @@ struct Store {
     Key keys[3] = {{3, 'N'}, {3, 'P'}, {2, 'B'}};
     int theme = 0, size = 16, opacity = 100, passOpacity = 30;
     bool pin = true, numbers = true, autosave = true, wrap = true, overrideAlpha = true, mini = false,
-         remember = true;
+         remember = true, miniSnow = true;
     void reset() {
         group[0] = {L"menu"};
         group[1] = {L"pass", L"pin", L"settings", L"hide"};
@@ -245,10 +245,14 @@ struct Store {
                 remember = v != L"off";
             } else if (k == L":passKey")
                 keys[1].parse(v);
-            else if (k == L":drawerKey")
+            else if (k == L":recentKey")
                 keys[2].parse(v);
+            else if (k == L":drawerKey")
+                continue;
             else if (k == L":wrap")
                 wrap = v != L"False";
+            else if (k == L":miniSnow")
+                miniSnow = v != L"False";
             else if (k == L":overrideOpacity")
                 overrideAlpha = v != L"False";
             else if (k == L":passOpacity")
@@ -265,11 +269,11 @@ struct Store {
             s += n + L"\r\n";
         for (auto &v : extra)
             s += v + L"\r\n";
-        s += L":window=" + (remember ? geometry : L"off") + L"\r\n:drawerKey=" + keys[2].value() +
+        s += L":window=" + (remember ? geometry : L"off") + L"\r\n:recentKey=" + keys[2].value() +
              L"\r\n:passKey=" + keys[1].value() + L"\r\n:header=" + join(group[0], L",") + L"|" +
-             join(group[1], L",") + L"\r\n:wrap=" + flag(wrap) + L"\r\n:font=" + font +
-             L"\r\n:overrideOpacity=" + flag(overrideAlpha) + L"\r\n:passOpacity=" + to_wstring(passOpacity) +
-             L"\r\n";
+             join(group[1], L",") + L"\r\n:wrap=" + flag(wrap) + L"\r\n:font=" + font + L"\r\n:miniSnow=" +
+             flag(miniSnow) + L"\r\n:overrideOpacity=" + flag(overrideAlpha) + L"\r\n:passOpacity=" +
+             to_wstring(passOpacity) + L"\r\n";
         writeFile(dir / L"QuickNote.ini", s, true);
     }
     void forget(const S &name) {
@@ -316,7 +320,14 @@ struct Store {
     }
     S unique(S base) {
         for (int i = 1;; i++) {
-            auto n = base + (i == 1 ? S() : L" " + to_wstring(i)) + L".txt";
+            auto suffix = i == 1 ? S() : L" " + to_wstring(i);
+            if (base == L"未命名" && i > 1) {
+                // Reserve numbers already used by older, space-separated names.
+                if (fs::exists(dir / (base + suffix + L".txt")))
+                    continue;
+                suffix = to_wstring(i);
+            }
+            auto n = base + suffix + L".txt";
             if (!fs::exists(dir / n))
                 return n;
         }

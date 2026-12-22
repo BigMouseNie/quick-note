@@ -3,10 +3,18 @@
 // See LUCIDE-LICENSE.txt.
 void iconPath(Gdiplus::GraphicsPath &path, int id) {
     switch (id) {
-    case 0: // panel-left
-        roundedPath(path, 3, 3, 18, 18, 2);
+    case 0: // notebook-tabs
+        roundedPath(path, 4, 2, 16, 20, 2);
+        for (int y : {6, 10, 14, 18}) {
+            path.StartFigure();
+            path.AddLine(2, y, 6, y);
+        }
         path.StartFigure();
-        path.AddLine(9.0000f, 3.0000f, 9.0000f, 21.0000f);
+        path.AddLine(15, 2, 15, 22);
+        for (int y : {7, 12, 17}) {
+            path.StartFigure();
+            path.AddLine(15, y, 20, y);
+        }
         break;
     case 1: // mouse-pointer-2-off
         path.StartFigure();
@@ -169,6 +177,25 @@ void iconPath(Gdiplus::GraphicsPath &path, int id) {
         path.AddBezier(18.4000f, 6.6000f, 21.9086f, 10.1099f, 21.9138f, 15.7975f, 18.4117f, 19.3138f);
         path.AddBezier(18.4117f, 19.3138f, 14.9096f, 22.8302f, 9.2220f, 22.8480f, 5.6979f, 19.3537f);
         path.AddBezier(5.6979f, 19.3537f, 2.1739f, 15.8593f, 2.1435f, 10.1718f, 5.6300f, 6.6400f);
+        break;
+    case 11: // sticky-note-plus
+        path.AddLine(15, 3, 15, 8);
+        path.AddArc(15, 7, 2, 2, 180.f, -90.f);
+        path.AddLine(16, 9, 21, 9);
+        path.StartFigure();
+        path.AddLine(21.f, 12.356f, 21.f, 9.f);
+        path.AddBezier(21.f, 9.f, 21.f, 8.36f, 20.75f, 7.75f, 20.294f, 7.294f);
+        path.AddLine(20.294f, 7.294f, 16.706f, 3.706f);
+        path.AddBezier(16.706f, 3.706f, 16.25f, 3.25f, 15.64f, 3.f, 15.f, 3.f);
+        path.AddLine(15, 3, 5, 3);
+        path.AddArc(3, 3, 4, 4, 270.f, -90.f);
+        path.AddLine(3, 5, 3, 19);
+        path.AddArc(3, 17, 4, 4, 180.f, -90.f);
+        path.AddLine(5.f, 21.f, 12.355f, 21.f);
+        path.StartFigure();
+        path.AddLine(18, 15, 18, 21);
+        path.StartFigure();
+        path.AddLine(15, 18, 21, 18);
         break;
     case 10: // restore
         roundedPath(path, 3, 7, 14, 14, 2);

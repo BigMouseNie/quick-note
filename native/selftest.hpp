@@ -1,4 +1,7 @@
 #pragma once
+int lineTop(int index) {
+    return LineLayout{}.topAt(index);
+}
 void verify(bool b, const char *name) {
     if (!b)
         throw runtime_error(name);
@@ -64,6 +67,13 @@ void snap(HWND h, S name) {
             GetClientRect(field, &input);
             MapWindowPoints(field, win, (POINT *)&input, 2);
             verifyHint(input);
+        }
+        if (finder.visible) {
+            RECT area = finder.bounds();
+            InflateRect(&area, -px(7), -px(7));
+            for (int y = area.top; y < area.bottom; ++y)
+                for (int x = area.left; x < area.right; ++x)
+                    verify((pixels[y * r.right + x] >> 24) == 255, "opaque find and replace surface");
         }
         int edges = 0;
         for (int i = 0; i < r.right * r.bottom; ++i) {
@@ -131,6 +141,27 @@ void selfTest() {
         Sleep(15);
     }
     verify(!dirty, "timer save");
+    SendMessage(edit, EM_SETSEL, 0, 2);
+    auto rightClickView = viewportPosition();
+    auto rightClickText = document();
+    LPARAM target = MAKELPARAM(px(110), px(40));
+    SendMessage(edit, WM_RBUTTONDOWN, MK_RBUTTON, target);
+    SendMessage(edit, WM_RBUTTONUP, 0, target);
+    SendMessage(edit, WM_RBUTTONDBLCLK, MK_RBUTTON, target);
+    SendMessage(edit, WM_RBUTTONUP, 0, target);
+    SendMessage(edit, WM_CONTEXTMENU, (WPARAM)edit, -1);
+    pump();
+    auto unchangedSelection = finder.selection();
+    verify(unchangedSelection.cpMin == 0 && unchangedSelection.cpMax == 2 && !dirty &&
+               document() == rightClickText && viewportPosition().y == rightClickView.y,
+           "editor ignores right click");
+    SendMessage(edit, EM_SETSEL, indexedLength, indexedLength);
+    SendMessage(edit, WM_VSCROLL, SB_BOTTOM, 0);
+    pump();
+    verify(lineTop(2) >= 0 && lineTop(2) < editorRowHeight(), "three lines scroll");
+    verify(track(SB_VERT).travel > 0, "three lines thumb");
+    SendMessage(edit, WM_VSCROLL, SB_TOP, 0);
+    pump();
     verify(readFile(db.dir / db.current) == L"周五下午三点开会\r\n带上新版原型\r\n确认上线时间。", "unicode");
     verify(db.list(L"原型").size() == 1, "search");
     setDrawer(true);
@@ -360,18 +391,21 @@ void selfTest() {
     clickSettings(450, 94);
     clickSettings(409, 154);
     verify(!appearanceList.id && db.theme == 1 && sliding < 0, "theme select");
-    clickSettings(260, 130);
+    verify(settingPage == Appearance, "combined appearance settings");
+    snap(settings, L"dark-font");
+    clickSettings(260, 132);
     verify(appearanceList.id == 10, "font dropdown");
     snap(settings, L"font-list");
-    clickSettings(260, 130);
+    clickSettings(260, 132);
     verify(!appearanceList.id, "font collapse");
-    clickSettings(260, 130);
+    clickSettings(260, 132);
     int oldFont = chosen;
     keyDown(VK_END, false);
     keyDown(VK_RETURN, false);
     verify(chosen == int(fonts.size()) - 1 && !appearanceList.id, "keyboard select");
-    clickSettings(260, 130);
+    clickSettings(260, 132);
     appearanceList.select(oldFont);
+    clickSettings(45, 64);
     clickSettings(450, 94);
     keyDown(VK_ESCAPE, false);
     verify(settings && !appearanceList.id && db.theme == 1, "dropdown escape");
@@ -379,12 +413,32 @@ void selfTest() {
     clickSettings(157, 92);
     verify(!appearanceList.id, "outside click");
     chooseTheme(0);
-    for (int i = 0; i < 6; i++) {
-        settingPage = i;
+    for (int i = 0; i < TabCount; i++) {
+        clickSettings(45, 64 + i * navStep);
+        verify(settingPage == i, "settings navigation");
         pump();
         snap(settings, L"settings" + to_wstring(i));
+        for (int id : {15, 16, 17, 18, 27})
+            verify(any_of(options.begin(), options.end(), [id](auto &item) { return item.id == id; }) ==
+                       (i == (id <= 16 ? Appearance : OtherPrefs)),
+                   "other settings grouping");
     }
-    settingPage = 4;
+    clickSettings(45, 64 + Modes * navStep);
+    bool wasEnabled = db.overrideAlpha;
+    if (wasEnabled)
+        clickSettings(470, 307);
+    int savedOpacity = db.passOpacity;
+    verify(!db.overrideAlpha && findHit(options, POINT{px(300), px(340)}) < 0, "disabled pass slider");
+    clickSettings(savedOpacity > 50 ? 250 : 430, 340);
+    verify(db.passOpacity == savedOpacity && sliding == -1, "disabled slider ignored click");
+    snap(settings, L"disabled");
+    clickSettings(470, 307);
+    verify(db.overrideAlpha && findHit(options, POINT{px(300), px(340)}) == 14 &&
+               db.passOpacity == savedOpacity,
+           "restored pass slider");
+    if (!wasEnabled)
+        clickSettings(470, 307);
+    settingPage = LayoutPrefs;
     invalidate(settings);
     pump();
     auto snow = find_if(options.begin(), options.end(), [](auto &o) { return o.id == 107; });
@@ -411,7 +465,30 @@ void selfTest() {
     SendMessage(win, WM_LBUTTONDOWN, MK_LBUTTON, pt);
     SendMessage(win, WM_LBUTTONUP, 0, pt);
     pump();
-    verify(db.mini && hits.empty(), "enter mini with snowflake");
+    verify(db.mini && hits.size() == 1 && hits.front().id == 7, "mini return button");
+    auto miniButton = MAKELPARAM(px(20), px(14));
+    SendMessage(win, WM_LBUTTONDOWN, MK_LBUTTON, miniButton);
+    SendMessage(win, WM_LBUTTONUP, 0, miniButton);
+    pump();
+    verify(!db.mini, "return to normal");
+    openSettings();
+    pump();
+    clickSettings(45, 64 + Modes * navStep);
+    clickSettings(463, 233);
+    dismiss();
+    pump();
+    Store minimalConfig;
+    minimalConfig.init(db.dir);
+    verify(!minimalConfig.miniSnow, "save hidden mini button");
+    mini();
+    pump();
+    verify(db.mini && hits.empty(), "hidden mini return button");
+    openSettings();
+    pump();
+    clickSettings(463, 233);
+    dismiss();
+    pump();
+    verify(db.mini && hits.size() == 1, "show mini button");
     auto showTray = []() {
         trayPopup.open({640, 470});
         pump();
@@ -465,7 +542,7 @@ void selfTest() {
     showTray();
     selectTray(TrayPopup::Settings);
     verify(settings != nullptr, "tray settings");
-    settingPage = 4;
+    settingPage = LayoutPrefs;
     for (int i = 0; i < actionCount; i++)
         moveAction(i, 1, int(db.group[1].size()));
     pump();
@@ -590,6 +667,8 @@ void selfTest() {
     GetWindowRect(win, &actual);
     auto savedRect = initial(maximized);
     verify(EqualRect(&actual, &savedRect), "geometry");
+    verify(titleName(L"未命名 4.txt") == L"未命名4.txt" && titleName(L"计划 4.txt") == L"计划 4.txt",
+           "legacy title");
     int normalSize = db.size;
     db.size = 19;
     applyFont();
@@ -613,6 +692,12 @@ void selfTest() {
               L"\r\n发布准备",
               false);
     verify(load(L"行号测试.txt") && starts.size() == 9, "nine lines");
+    SendMessage(edit, WM_VSCROLL, SB_BOTTOM, 0);
+    pump();
+    verify(track(SB_VERT).travel > 0, "short note scrollbar");
+    verify(lineTop(8) >= 0 && lineTop(8) < editorRowHeight(), "short note scroll past end");
+    SendMessage(edit, WM_VSCROLL, SB_TOP, 0);
+    pump();
     enter();
     checkLast(10);
     verify(editorCaret.owner == edit && IsWindowVisible(editorCaret.bar), "active text caret");
@@ -657,10 +742,113 @@ void selfTest() {
     db.wrap = true;
     applyFont();
     SendMessage(edit, EM_REPLACESEL, TRUE, (LPARAM)S(120, L'W').c_str());
+    SendMessage(edit, WM_VSCROLL, SB_BOTTOM, 0);
+    pump();
+    verify(lineTop(11) < 0 && abs(charPoint(indexedLength - 1).y) < editorRowHeight(),
+           "wrapped last visual row");
     enter();
     checkLast(13);
     verify(lineTop(12) - lineTop(11) > px(2 * db.size), "wrap before empty line");
-    for (int i = 14; i <= 100; i++)
+    for (int i = 14; i <= 40; i++)
+        enter();
+    checkLast(40);
+    openSettings();
+    pump();
+    int endY = lineTop(39);
+    auto initialOpacity = db.opacity;
+    for (int theme : {1, 6, 0}) {
+        db.opacity = 50;
+        chooseTheme(theme);
+        pump();
+        verify(lineTop(39) == endY && lineTop(39) > lineTop(38), "theme preserves last empty line");
+    }
+    db.opacity = initialOpacity;
+    applyWindow();
+    dismiss();
+    SetFocus(edit);
+    pump();
+    for (int opacity : {100, 50, 10}) {
+        db.opacity = opacity;
+        applyWindow();
+        SendMessage(edit, WM_SETCURSOR, (WPARAM)edit, MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
+        verify(textPointer.handle && GetCursor() == textPointer.handle, "opaque editor pointer");
+    }
+    db.opacity = initialOpacity;
+    applyWindow();
+    {
+        HDC screen = GetDC(edit), surface = CreateCompatibleDC(screen);
+        int w = GetSystemMetrics(SM_CXCURSOR), h = GetSystemMetrics(SM_CYCURSOR);
+        auto image = CreateCompatibleBitmap(screen, w, h);
+        auto original = SelectObject(surface, image);
+        for (auto base : {BLACKNESS, WHITENESS}) {
+            PatBlt(surface, 0, 0, w, h, base);
+            DrawIconEx(surface, 0, 0, textPointer.get(), w, h, 0, nullptr, DI_NORMAL);
+            verify(GetRValue(GetPixel(surface, w / 2, h / 2)) < 40 &&
+                       GetRValue(GetPixel(surface, w / 2 + (max(2, MulDiv(w, 2, 32)) + 1) / 2, h / 2)) > 240,
+                   "pointer dark core and light edge");
+        }
+        SelectObject(surface, original);
+        DeleteObject(image);
+        DeleteDC(surface);
+        ReleaseDC(edit, screen);
+    }
+    // Simulate an IME inserting preedit text before notifying the parent.
+    int anchor = starts[31];
+    SendMessage(edit, EM_SETSEL, anchor, anchor);
+    compositionStart = anchor;
+    loading = true;
+    S preedit = L"函数调用(a, b) a's'd'd'd'd'd'd'd";
+    SendMessage(edit, EM_REPLACESEL, FALSE, (LPARAM)preedit.c_str());
+    pump();
+    verify(LineLayout{}.rowAt(anchor + int(preedit.size())) == 31, "preedit line index");
+    for (int i = 32; i < 40; i++)
+        verify(lineTop(i) > lineTop(i - 1), "preedit line spacing");
+    SendMessage(edit, EM_SETSEL, anchor, anchor + int(preedit.size()));
+    SendMessage(edit, EM_REPLACESEL, FALSE, (LPARAM)L"");
+    compositionStart = -1;
+    loading = false;
+    SendMessage(edit, EM_SETSEL, indexedLength, indexedLength);
+    pump();
+    checkLast(40);
+    for (int i = 41; i <= 50; i++)
+        enter();
+    auto backspace = []() {
+        SendMessage(edit, WM_KEYDOWN, VK_BACK, 0xe0001);
+        SendMessage(edit, WM_CHAR, VK_BACK, 0xe0001);
+        SendMessage(edit, WM_KEYUP, VK_BACK, 0xc00e0001);
+    };
+    int bottomBefore = viewportPosition().y;
+    backspace();
+    pump();
+    verify(starts.size() == 49 && viewportPosition().y == bottomBefore, "delete at natural bottom");
+    enter();
+    verify(starts.size() == 50 && viewportPosition().y == bottomBefore, "enter at natural bottom");
+    auto textBeforeScroll = document();
+    auto oldWords = words;
+    int rowHeight = editorRowHeight();
+    SendMessage(edit, WM_VSCROLL, SB_BOTTOM, 0);
+    pump();
+    verify(lineTop(49) >= 0 && lineTop(49) < rowHeight && document() == textBeforeScroll &&
+               starts.size() == 50 && words == oldWords,
+           "scroll past end without text");
+    scrollToRow(lastRowOffset() - rowHeight * 4);
+    pump();
+    int beforeDelete = viewportPosition().y;
+    snap(win, L"scroll-space");
+    backspace();
+    pump();
+    verify(starts.size() == 49 && viewportPosition().y == beforeDelete, "backspace keeps blank space");
+    SendMessage(edit, WM_CHAR, 'x', 1);
+    pump();
+    verify(viewportPosition().y == beforeDelete, "typing keeps blank space");
+    backspace();
+    enter();
+    verify(viewportPosition().y == beforeDelete && document() == textBeforeScroll, "enter keeps blank space");
+    chooseTheme(1);
+    pump();
+    verify(viewportPosition().y == beforeDelete, "theme keeps blank space");
+    chooseTheme(0);
+    for (int i = 51; i <= 100; i++)
         enter();
     checkLast(100);
     verify(keyDown('F', false, 2) && finder.visible && GetFocus() == findInput && !drawer,
@@ -683,9 +871,95 @@ void selfTest() {
     };
     checkView();
     snap(win, L"line100");
+    auto growAtEnd = [&] {
+        RECT original{};
+        GetWindowRect(win, &original);
+        int w = original.right - original.left, h = original.bottom - original.top;
+        int y = lineTop(99);
+        int first = SendMessage(edit, EM_GETFIRSTVISIBLELINE, 0, 0);
+        auto resize = [&](int dx, int dy) {
+            SetWindowPos(win, nullptr, 0, 0, w + dx, h + dy, SWP_NOMOVE | SWP_NOZORDER);
+            pump();
+            verify(lineTop(99) == y && (dx || SendMessage(edit, EM_GETFIRSTVISIBLELINE, 0, 0) == first),
+                   "resize keeps anchor when bottom crosses last line");
+        };
+        RECT client{};
+        GetClientRect(edit, &client);
+        int atEnd = y + editorRowHeight() - client.bottom;
+        for (int dy : {px(160), atEnd + 3, atEnd, atEnd - 3, atEnd - px(60), atEnd, atEnd + 2, px(160)})
+            resize(0, dy);
+        resize(px(120), px(160));
+        SendMessage(edit, WM_CHAR, 'a', 1);
+        pump();
+        verify(abs(lineTop(99) - y) <= 2, "typing after grow at end");
+        backspace();
+        SetWindowPos(win, nullptr, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER);
+        pump();
+    };
+    growAtEnd();
+    SendMessage(edit, WM_CHAR, 'x', 1);
+    growAtEnd();
+    int maximizedY = lineTop(99);
+    ShowWindow(win, SW_MAXIMIZE);
+    pump();
+    verify(lineTop(99) == maximizedY, "maximize keeps line offset");
+    SendMessage(edit, WM_CHAR, 'b', 1);
+    pump();
+    verify(abs(lineTop(99) - maximizedY) <= 2, "typing after maximize");
+    backspace();
+    ShowWindow(win, SW_RESTORE);
+    pump();
+    backspace();
+    pump();
     SendMessage(edit, WM_VSCROLL, SB_PAGEUP, 0);
     checkView();
+    RECT reading{};
+    GetWindowRect(win, &reading);
+    auto resizeReading = [&](int extra) {
+        SetWindowPos(win, nullptr, 0, 0, reading.right - reading.left, reading.bottom - reading.top + extra,
+                     SWP_NOMOVE | SWP_NOZORDER);
+        pump();
+    };
+    resizeReading(px(40));
+    verify(viewportPosition().y + editorRowHeight() < track(SB_VERT).range,
+           "resize while reading earlier lines");
+    resizeReading(0);
     verify(lineTop(99) > lineTop(98) && lineTop(98) > lineTop(97), "scrolled empty lines");
+    db.wrap = false;
+    applyFont();
+    SendMessage(edit, EM_REPLACESEL, TRUE, (LPARAM)S(300, L'W').c_str());
+    enter();
+    checkLast(101);
+    RECT bodyRect{};
+    GetClientRect(edit, &bodyRect);
+    verify(track(SB_HORZ).travel && lineTop(100) >= 0 && lineTop(100) + px(db.size) <= bodyRect.bottom,
+           "line 101 above scrollbar");
+    snap(win, L"last-row");
+    SendMessage(edit, EM_SETSEL, starts[99], starts[99]);
+    SendMessage(edit, WM_VSCROLL, SB_TOP, 0);
+    auto vertical = track(SB_VERT);
+    POINT thumb{(vertical.area.left + vertical.area.right) / 2, vertical.start + 1};
+    verify(beginTrack(thumb), "vertical thumb");
+    thumb.y = vertical.area.bottom - 1;
+    dragTrack(thumb);
+    ReleaseCapture();
+    pump();
+    auto atEnd = [&]() {
+        return lineTop(100) >= 0 && lineTop(100) + px(db.size) <= bodyRect.bottom && caret == starts[99];
+    };
+    verify(atEnd() && lineTop(100) < editorRowHeight(), "drag reaches empty last row");
+    SendMessage(edit, WM_VSCROLL, SB_PAGEUP, 0);
+    POINT pointer{10, 10};
+    ClientToScreen(edit, &pointer);
+    for (int i = 0; i < 12; ++i) {
+        SendMessage(edit, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), MAKELPARAM(pointer.x, pointer.y));
+        pump();
+    }
+    verify(atEnd(), "wheel reaches empty last row");
+    SendMessage(edit, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), MAKELPARAM(pointer.x, pointer.y));
+    pump();
+    verify(atEnd() && lineTop(100) < editorRowHeight(), "wheel stays on empty last row");
+    db.wrap = true;
     db.size = normalSize;
     applyFont();
     layout();
@@ -811,7 +1085,7 @@ void selfTest() {
                  SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE);
     pump();
     finder.invoke(FindBar::All);
-    verify(document() == L"笔记 quicknote\r新内容 QuickNote\r.* 新内容" && finder.replaced == 2,
+    verify(document() == L"笔记 quicknote\r新内容 QuickNote\r.* 新内容" && finder.resultCount() == L"0/0",
            "replace all");
     SendMessage(edit, WM_UNDO, 0, 0);
     verify(document() == L"笔记 quicknote\r中文 QuickNote\r.* 中文", "single undo replace all");
@@ -846,7 +1120,23 @@ void selfTest() {
         return inside;
     };
     verify(!editorContains() && findHit(hits, buttonPoint) == FindBar::Close, "floating button hit");
+    int marks = 0, activeMarks = 0;
+    visibleMatches([&](RECT, bool active) {
+        ++marks;
+        activeMarks += active;
+    });
+    verify(marks == 4 && activeMarks == 1, "visible highlights");
+    verify(keyDown(VK_DOWN, false, 0) && finder.current == 1, "next highlighted result");
+    verify(keyDown(VK_UP, false, 0) && finder.current == 0, "previous highlighted result");
+    pump();
     snap(win, L"findRight");
+    db.opacity = 50;
+    applyWindow();
+    pump();
+    snap(win, L"matches50");
+    db.opacity = 100;
+    applyWindow();
+    pump();
     finder.invoke(FindBar::Case);
     verify(finder.matches.size() == 3, "whole and case combined");
     finder.invoke(FindBar::Expand);
@@ -863,13 +1153,178 @@ void selfTest() {
     SendMessage(edit, EM_SETSEL, 33, 36);
     keyDown('F', false, 2);
     pump();
-    verify(finder.current == 0 && px(editTop()) >= finder.bounds().bottom, "expose covered first line match");
+    verify(finder.current == 0 && editTop() == oldTop, "open keeps selected row in place");
+    keyDown(VK_DOWN, false, 0);
+    pump();
+    verify(px(editTop()) >= finder.bounds().bottom, "navigation exposes covered first line match");
     finder.close();
     verify(editTop() == oldTop, "restore after covered match");
+    verify(keyDown('B', false, 2) && notePopup.handle && !drawer && notePopup.recent.size() > 1,
+           "recent popup");
+    pump();
+    snap(notePopup.handle, L"recent");
+    verify(notePopup.hoverRow == 0 && notePopup.recent.front() == db.current, "recent starts on current");
+    S previous = notePopup.recent[1];
+    keyDown(VK_DOWN, false, 0);
+    verify(notePopup.hoverRow == 1, "down selects previous");
+    keyDown(VK_UP, false, 0);
+    verify(notePopup.hoverRow == 0, "recent up");
+    keyDown(VK_DOWN, false, 0);
+    keyDown(VK_RETURN, false, 0);
+    verify(db.current == previous && !notePopup.handle, "recent switch");
+    keyDown('B', false, 2);
+    keyDown(VK_ESCAPE, false, 0);
+    verify(!notePopup.handle && db.current == previous, "recent cancel");
+    openSettings();
+    settingAction(navBase + Shortcuts);
+    settingAction(22);
+    pump();
+    snap(settings, L"record");
+    verify(Key{3, VK_SPACE}.valid() && record == 0, "space key valid");
+    verify(findHit(options, POINT{px(180), px(319)}) == 29, "space preset hit");
+    auto oldKey = db.keys[2];
+    settingAction(24);
+    settingAction(29);
+    Store reloaded;
+    reloaded.init(db.dir);
+    verify(reloaded.keys[2] == Key{3, VK_SPACE}, "space shortcut persistence");
+    db.keys[2] = oldKey;
+    // Only exercise global registration when the shortcut is available.
+    if (RegisterHotKey(win, 90, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_SPACE)) {
+        UnregisterHotKey(win, 90);
+        auto oldShow = db.keys[0];
+        settingAction(22);
+        keyDown(VK_SPACE, false, 3);
+        verify(hot[0] && db.keys[0] == Key{3, VK_SPACE}, "register ctrl alt space");
+        UnregisterHotKey(win, hotId[0]);
+        hot[0] = false;
+        Store testConfig;
+        testConfig.init(db.dir);
+        verify(testConfig.keys[0] == Key{3, VK_SPACE}, "reload ctrl alt space");
+        db.keys[0] = oldShow;
+        saveConfig();
+    }
+    settingAction(22);
+    keyDown(VK_ESCAPE, false, 0);
+    dismiss();
+    S many;
+    for (int i = 0; i < 1500; ++i)
+        many += L"ABC abc ABC    int value = 0;   return value;    // 0123456789\r";
+    SendMessage(edit, EM_SETSEL, 0, -1);
+    SendMessage(edit, EM_REPLACESEL, TRUE, (LPARAM)many.c_str());
+    SendMessage(edit, EM_SETSEL, 0, 3);
+    keyDown('F', false, 2);
+    pump();
+    auto countVisible = []() {
+        int n = 0;
+        visibleMatches([&](RECT, bool) { ++n; });
+        return n;
+    };
+    verify(finder.matches.size() == 3000 && countVisible() > 0 && countVisible() < 100, "visible only");
+    keyDown(VK_UP, false, 0);
+    pump();
+    verify(finder.current == 2999 && countVisible() > 0 && countVisible() < 100, "scroll to final highlight");
+    auto verifyCentered = [] {
+        RECT client{};
+        GetClientRect(edit, &client);
+        int y = charPoint(finder.matches.at(finder.current)).y;
+        verify(abs(2 * y + editorRowHeight() - client.bottom) <= 4, "active match vertically centered");
+    };
+    verifyCentered();
+    for (int k : {VK_UP, VK_UP, VK_UP, VK_DOWN, VK_DOWN}) {
+        keyDown(k, false, 0);
+        pump();
+        verifyCentered();
+    }
+    snap(win, L"center");
+    verify(IsWindowVisible(finder.surface), "find surface visible");
+    HDC barDc = GetDC(finder.surface);
+    auto sample = GetPixel(barDc, px(4), px(8));
+    ReleaseDC(finder.surface, barDc);
+    verify(sample == panel, "find surface opaque above editor");
+    finder.invoke(FindBar::Expand);
+    SetWindowText(replaceInput, L"sample");
+    db.opacity = 50;
+    applyWindow();
+    pump();
+    for (int i = 0; i < 6; i++) {
+        finder.invoke(FindBar::Previous);
+        pump();
+        verifyCentered();
+    }
+    snap(win, L"findDense");
+    db.opacity = 100;
+    applyWindow();
+    pump();
+    finder.invoke(FindBar::Expand);
+    pump();
+    verify(document() == many, "find preserves text");
+    finder.close();
+    verify(countVisible() == 0, "clear on close");
+    SendMessage(edit, EM_SETSEL, starts[640], starts[640] + 3);
+    scrollToRow(charPoint(starts[640]).y - charPoint(0).y - editorRowHeight() * 2);
+    pump();
+    int beforeFind = lineTop(640);
+    keyDown('F', false, 2);
+    pump();
+    verify(lineTop(640) == beforeFind && finder.current == 1280, "ctrl f keeps selection in place");
+    keyDown(VK_DOWN, false, 0);
+    pump();
+    verifyCentered();
+    finder.invoke(FindBar::Expand);
+    SetWindowText(replaceInput, L"X");
+    pump();
+    int beforeAll = lineTop(640);
+    finder.invoke(FindBar::All);
+    verify(finder.resultCount() == L"0/0", "replace all immediate count");
+    pump();
+    verify(lineTop(640) == beforeAll && paragraph(finder.selection().cpMin) == 640,
+           "replace all keeps viewport and caret");
+    SetWindowText(findInput, L"X");
+    SetWindowText(replaceInput, L"replacement that wraps onto another display line");
+    db.opacity = 50;
+    applyWindow();
+    pump();
+    int firstVisible = SendMessage(edit, EM_GETFIRSTVISIBLELINE, 0, 0);
+    int firstRow = paragraph(SendMessage(edit, EM_LINEINDEX, firstVisible, 0));
+    int beforeWrap = lineTop(firstRow);
+    finder.invoke(FindBar::All);
+    pump();
+    verify(finder.resultCount() == L"0/0" && abs(lineTop(firstRow) - beforeWrap) <= 1,
+           "replace all anchors first visible text across wrapping");
+    snap(win, L"replaceAllStable");
+    db.opacity = 100;
+    applyWindow();
+    finder.close();
+    pump();
+    S longMatch(120, L'W');
+    SendMessage(edit, EM_SETSEL, 0, -1);
+    SendMessage(edit, EM_REPLACESEL, TRUE, (LPARAM)longMatch.c_str());
+    SendMessage(edit, EM_SETSEL, 0, -1);
+    keyDown('F', false, 2);
+    pump();
+    verify(finder.matches.size() == 1 && countVisible() > 1, "wrapped highlight slices");
+    finder.close();
+    db.wrap = false;
+    applyFont();
+    S wide;
+    for (int i = 0; i < 1000; i++)
+        wide += L"ABC ";
+    SendMessage(edit, EM_SETSEL, 0, -1);
+    SendMessage(edit, EM_REPLACESEL, TRUE, (LPARAM)wide.c_str());
+    SendMessage(edit, EM_SETSEL, 0, 3);
+    keyDown('F', false, 2);
+    keyDown(VK_UP, false, 0);
+    pump();
+    verify(finder.current == 999 && viewportPosition().x > 0 && countVisible() > 0 && countVisible() < 100,
+           "horizontal highlights");
+    finder.close();
+    db.wrap = true;
+    applyFont();
     auto gdi = GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
     for (int i = 0; i < 20; i++) {
         openSettings();
-        settingAction(1 + i % 6);
+        settingAction(navBase + i % TabCount);
         dismiss();
         setDrawer(true);
         notePopup.open(db.current, POINT{150, 150});

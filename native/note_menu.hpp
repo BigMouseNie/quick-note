@@ -9,12 +9,17 @@ struct NotePopup {
     EdgeStrips edges;
     int hoverRow = -1;
     static constexpr int menuWidth = 174, menuHeight = 151;
+    Names recent;
+    int recentWidth = 0;
+    int count() const { return recent.empty() ? 4 : int(recent.size()); }
     RECT row(int i) const {
+        if (!recent.empty())
+            return box(7, 38 + 32 * i, recentWidth - 7, 69 + 32 * i);
         int y = 6 + 33 * i + (i == 3 ? 8 : 0);
         return box(6, y, menuWidth - 6, y + 32);
     }
     int hit(POINT local) const {
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < count(); ++i) {
             RECT r = row(i);
             if (PtInRect(&r, local))
                 return i;
@@ -73,9 +78,30 @@ struct NotePopup {
     void draw(HDC dc) const {
         static const wchar_t *items[] = {L"重命名", L"创建副本", L"定位文件", L"移到回收站"};
         drawFrame(dc, handle);
+        if (!recent.empty()) {
+            label(dc, L"最近笔记", box(16, 5, recentWidth - 12, 36), ink, boldFont);
+            label(dc, L"↑ ↓ 选择   Enter 打开", box(90, 5, recentWidth - 14, 36), muted, smallFont, DT_RIGHT);
+            for (int i = 0; i < count(); i++) {
+                auto r = row(i);
+                bool active = i == hoverRow;
+                auto c = active ? accent : ink;
+                if (active)
+                    fill(dc, r, tint, 5);
+                label(dc, L"\uE7C3", box(10, 38 + 32 * i, 42, 69 + 32 * i), active ? accent : muted, icons,
+                      DT_CENTER);
+                r.left += px(36);
+                r.right -= px(10);
+                if (recent[i] == db.current) {
+                    label(dc, L"当前", r, muted, smallFont, DT_RIGHT);
+                    r.right -= px(40);
+                }
+                label(dc, recent[i], r, c);
+            }
+            return;
+        }
         fill(dc, box(13, 108, menuWidth - 13, 109), rule);
         COLORREF danger = GetGValue(bg) > 130 ? RGB(186, 51, 57) : RGB(255, 140, 142);
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < count(); ++i) {
             auto r = row(i);
             bool active = i == hoverRow;
             if (active)
@@ -91,6 +117,7 @@ struct NotePopup {
             return;
         HWND old = handle;
         handle = nullptr;
+        recent.clear();
         menuNote.clear();
         hoverRow = -1;
         if (GetCapture() == win)
@@ -100,6 +127,28 @@ struct NotePopup {
         listPointer = {-1, -1};
         hover = -1;
         paint();
+    }
+    void openRecent() {
+        close();
+        if (pass || settings || editingName)
+            return;
+        auto entries = db.list();
+        for (auto &name : entries) {
+            if (find(db.recent.begin(), db.recent.end(), name) == db.recent.end())
+                break;
+            recent.push_back(name);
+            if (recent.size() == 6)
+                break;
+        }
+        if (recent.empty())
+            recent.push_back(db.current);
+        hoverRow = 0;
+        recentWidth = clamp(width(win) - 20, 240, 340);
+        int w = px(recentWidth), h = px(45 + 32 * count());
+        RECT owner;
+        GetWindowRect(win, &owner);
+        LONG x = (owner.left + owner.right - w) / 2, y = (owner.top + owner.bottom - h) / 2;
+        show(fit({x, y, x + w, y + h}), L"最近笔记");
     }
     void open(S name, POINT pt) {
         close();
@@ -111,13 +160,19 @@ struct NotePopup {
         RECT r = fit({pt.x, pt.y + px(3), pt.x + w, pt.y + px(3) + h});
         if (r.top <= pt.y)
             r = fit({pt.x, pt.y - h - px(3), pt.x + w, pt.y - px(3)});
-        handle = CreateWindowEx(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"QNNoteMenu", L"笔记操作", WS_POPUP,
-                                r.left, r.top, w, h, win, nullptr, app, nullptr);
+        menuNote = move(name);
+        show(r, L"笔记操作");
+    }
+    void show(RECT r, const wchar_t *title) {
+        int w = r.right - r.left, h = r.bottom - r.top;
+        handle = CreateWindowEx(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"QNNoteMenu", title, WS_POPUP, r.left,
+                                r.top, w, h, win, nullptr, app, nullptr);
         if (!handle) {
-            warn(L"无法打开笔记操作菜单");
+            recent.clear();
+            menuNote.clear();
+            warn(L"无法打开笔记菜单");
             return;
         }
-        menuNote = move(name);
         shapeWindow(handle);
         SetWindowPos(handle, HWND_TOP, r.left, r.top, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         edges.update(handle);
@@ -126,6 +181,15 @@ struct NotePopup {
         paint();
     }
     void choose(int index) {
+        if (!recent.empty()) {
+            if (index < 0 || index >= count())
+                return;
+            S name = recent[index];
+            close();
+            if (name != db.current)
+                load(name);
+            return;
+        }
         S target = menuNote;
         close();
         if (index < 0 || index >= 4 || target.empty())
@@ -142,16 +206,16 @@ struct NotePopup {
             close();
             break;
         case VK_DOWN:
-            hoverRow = (hoverRow + 1) % 4;
+            hoverRow = (hoverRow + 1) % count();
             break;
         case VK_UP:
-            hoverRow = hoverRow <= 0 ? 3 : hoverRow - 1;
+            hoverRow = hoverRow <= 0 ? count() - 1 : hoverRow - 1;
             break;
         case VK_HOME:
             hoverRow = 0;
             break;
         case VK_END:
-            hoverRow = 3;
+            hoverRow = count() - 1;
             break;
         case VK_RETURN:
         case VK_SPACE:
@@ -159,7 +223,8 @@ struct NotePopup {
                 choose(hoverRow);
             break;
         case VK_F2:
-            choose(0);
+            if (recent.empty())
+                choose(0);
             break;
         case VK_MENU:
             close();
@@ -181,12 +246,12 @@ struct NotePopup {
         MapWindowPoints(win, handle, &pt, 1);
         int index = hit(pt);
         if (msg == WM_MOUSEMOVE) {
-            if (hoverRow != index) {
+            if (hoverRow != index && (recent.empty() || index >= 0)) {
                 hoverRow = index;
                 invalidate(handle);
             }
             SetCursor(LoadCursor(nullptr, index < 0 ? IDC_ARROW : IDC_HAND));
-        } else if (index >= 0)
+        } else if (index >= 0 && (recent.empty() || msg == WM_LBUTTONDOWN))
             choose(index);
         else {
             RECT r;

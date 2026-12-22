@@ -1,5 +1,5 @@
 #pragma once
-const Names tabs = {L"外观", L"编辑", L"窗口", L"快捷键", L"布局", L"启动"};
+#include "navigation.hpp"
 int dragAction = -1, dragSide = -1, dragAt = -1, sliding = -1;
 POINT pointer{}, grabPoint{};
 RECT dragIcon{}, dragLabel{};
@@ -79,6 +79,8 @@ void checkStartup(bool repair = false) {
     }
 }
 void slideValue(int id, int x) {
+    if (id == 14 && !db.overrideAlpha)
+        return;
     int value = clamp(x - 242, 0, 194);
     if (id == 12) {
         db.size = 11 + MulDiv(value, 25, 194);
@@ -117,88 +119,77 @@ void drawSettings(HDC dc) {
         button(dc, options, id, box(x, y, x + w, y + 28), s, active);
     };
     auto toggle = [&](int id, S title, int y, bool enabled) {
-        txt(title, y);
-        RECT r = box(114, y, 494, y + 29);
+        constexpr int left = 114, right = 493;
+        txt(title, y, left, right - 40);
+        RECT r = box(left, y, right, y + 29);
         options.push_back({id, r, L""});
-        fill(dc, box(455, y + 5, 493, y + 25), enabled ? accent : muted, 10);
-        int x = enabled ? 476 : 458;
+        fill(dc, box(right - 38, y + 5, right, y + 25), enabled ? accent : muted, 10);
+        int x = right - (enabled ? 17 : 35);
         fill(dc, box(x, y + 8, x + 14, y + 22), enabled ? onAccent : bg, 7);
     };
-    auto bar = [&](int id, S title, int y, int value) {
-        txt(title, y, 114, 240);
+    auto bar = [&](int id, S title, int y, int value, bool enabled = true) {
+        int gray = (GetGValue(muted) + GetGValue(rule)) / 2;
+        auto color = enabled ? accent : RGB(gray, gray, gray);
+        auto textColor = enabled ? ink : muted;
+        label(dc, title, box(114, y, 240, y + 26), textColor);
         int x = 242 + MulDiv(id == 12 ? value - 11 : value, 194, id == 12 ? 25 : 100);
         fill(dc, box(242, y + 12, 436, y + 16), rule, 2);
-        fill(dc, box(242, y + 12, x, y + 16), accent, 2);
-        fill(dc, box(x - 7, y + 7, x + 7, y + 21), accent, 7);
+        fill(dc, box(242, y + 12, x, y + 16), color, 2);
+        fill(dc, box(x - 7, y + 7, x + 7, y + 21), color, 7);
         fill(dc, box(x - 4, y + 10, x + 4, y + 18), bg, 4);
-        label(dc, to_wstring(value) + (id == 12 ? L" px" : L"%"), box(440, y, 493, y + 27), ink, smallFont,
-              DT_RIGHT);
-        options.push_back({id, box(234, y, 444, y + 29), L""});
+        label(dc, to_wstring(value) + (id == 12 ? L" px" : L"%"), box(440, y, 493, y + 27), textColor,
+              smallFont, DT_RIGHT);
+        if (enabled)
+            options.push_back({id, box(234, y, 444, y + 29), L""});
     };
     drawFrame(dc, settings);
-    fill(dc, box(5, 39, 102, 346), panel);
     fill(dc, box(5, 38, 505, 39), rule);
-    fill(dc, box(5, 346, 505, 347), rule);
-    label(dc, L"设置", box(16, 3, 250, 36), ink, boldFont);
+    label(dc, L"设置", box(16, 3, 250, 36), ink, titleFont);
     button(dc, options, 0, box(469, 5, 503, 34), L"\uE8BB", false, icons);
-    for (int i = 0; i < 6; i++)
-        btn(1 + i, tabs[i], 11, 50 + i * 38, 85, i == settingPage);
-    label(dc, L"更改即时生效", box(16, 347, 280, 371), muted, smallFont);
-    btn(7, L"退出 QuickNote", 380, 346, 120, false);
-    label(dc,
-          settingPage == 3   ? L"全局快捷键"
-          : settingPage == 4 ? L"普通模式标题栏"
-                             : tabs[settingPage],
-          box(114, 46, 360, 75), ink, boldFont);
+    drawNavigation(dc);
+    label(dc, headings[settingPage], box(114, 46, 360, 75), ink, boldFont);
     switch (settingPage) {
-    case 0:
+    case Appearance:
         txt(L"界面风格", 80);
         appearanceList.trigger(dc, 9, themes[db.theme]);
-        txt(L"正文字体", 119);
+        txt(L"正文字体", 118);
         appearanceList.trigger(dc, 10, fonts[chosen].title);
-        btn(11, L"导入字体", 405, 119, 87);
-        bar(12, L"字体大小", 158, db.size);
-        fill(dc, box(114, 197, 493, 253), panel, 6);
-        label(dc, L"随手记下一个想法。 Aa 123", box(126, 199, 485, 251), ink, body);
-        bar(13, L"背景不透明度", 265, db.opacity);
-        tip(L"正文区 Ctrl + 滚轮调节背景，文字保持清晰。", 302);
+        btn(11, L"导入字体", 405, 118, 87);
+        bar(12, L"字体大小", 156, db.size);
+        bar(13, L"背景不透明度", 192, db.opacity);
+        fill(dc, box(114, 228, 493, 282), panel, 7);
+        label(dc, L"随手记下一个想法。 Aa 123", box(126, 229, 481, 281), ink, body);
+        toggle(15, L"显示行号", 293, db.numbers);
+        toggle(16, L"自动换行", 327, db.wrap);
         appearanceList.draw(dc);
         break;
-    case 1:
-        toggle(15, L"显示行号", 79, db.numbers);
-        toggle(16, L"自动换行", 122, db.wrap);
-        tip(L"关闭后可用底部滚动条或 Shift + 滚轮左右查看。", 154);
-        toggle(17, L"自动保存", 188, db.autosave);
-        tip(L"停止输入约 450 毫秒后保存。", 220);
-        txt(L"工作目录", 258);
-        btn(18, L"打开目录 ↗", 378, 258, 114);
-        tip(db.dir.wstring(), 296);
+    case Modes:
+        toggle(19, L"默认置顶", 77, db.pin);
+        toggle(26, L"记住窗口状态", 111, db.remember);
+        fill(dc, box(114, 151, 493, 152), rule);
+        label(dc, L"极简模式", box(114, 158, 493, 184), ink, boldFont);
+        toggle(20, L"启用极简模式", 185, db.mini);
+        toggle(30, L"左上角显示雪花按钮", 219, db.miniSnow);
+        fill(dc, box(114, 259, 493, 260), rule);
+        label(dc, L"鼠标穿透", box(114, 266, 493, 292), ink, boldFont);
+        toggle(21, L"穿透时调整背景不透明度", 293, db.overrideAlpha);
+        bar(14, L"穿透不透明度", 327, db.passOpacity, db.overrideAlpha);
         break;
-    case 2:
-        toggle(19, L"默认置顶", 80, db.pin);
-        txt(L"极简模式", 122);
-        btn(20, db.mini ? L"返回普通模式" : L"进入极简模式", 355, 122, 138);
-        tip(L"拖动顶部横条移动窗口。右键托盘图标可退出极简模式。", 159);
-        toggle(21, L"穿透时调整背景不透明度", 201, db.overrideAlpha);
-        if (db.overrideAlpha)
-            bar(14, L"穿透不透明度", 245, db.passOpacity);
-        tip(L"关闭后，鼠标穿透时保持原有的背景不透明度。", 287);
-        break;
-    case 3:
+    case Shortcuts:
         for (int i = 0; i < 3; i++) {
-            int y = 80 + i * 39 + (i == 2 ? 43 : 0);
-            txt(i == 0 ? L"呼出 / 隐藏笔记" : i == 1 ? L"切换鼠标穿透" : L"展开 / 收起笔记管理", y);
+            int y = 80 + i * 48 + (i == 2 ? 54 : 0);
+            txt(i == 0 ? L"呼出 / 隐藏笔记" : i == 1 ? L"切换鼠标穿透" : L"切换最近笔记", y);
             btn(22 + i,
                 record == i ? L"按新组合键 · Esc 取消"
                             : ((i < 2 && !hot[i] ? L"未注册 · " : L"") + db.keys[i].label()),
                 308, y, 184);
         }
-        label(dc, L"笔记窗口内", box(114, 161, 400, 190), ink, boldFont);
-        tip(L"按笔记管理快捷键展开或收起列表。", 239);
-        tip(L"点击按键，再按 Ctrl 或 Alt 搭配字母、数字、功能键或空格。", 280);
-        tip(L"可加 Shift，按 Esc 取消。", 304);
+        fill(dc, box(114, 175, 493, 176), rule);
+        label(dc, L"笔记窗口内", box(114, 189, 400, 218), ink, boldFont);
+        if (record >= 0)
+            btn(29, L"使用 Ctrl + Alt + Space", 114, 306, 202);
         break;
-    case 4: {
+    case LayoutPrefs: {
         btn(25, L"恢复默认", 398, 45, 94);
         fill(dc, box(114, 79, 493, 110), panel, 5);
         Names preview[3];
@@ -211,10 +202,7 @@ void drawSettings(HDC dc) {
         int x = 119;
         for (int i = 0; i < 3; i++) {
             int y = 129 + i * 70;
-            tip(i == 0   ? L"左侧   ·   文件名之前"
-                : i == 1 ? L"右侧   ·   靠窗口右边"
-                         : L"隐藏   ·   不在标题栏显示",
-                y - 21);
+            tip(i == 0 ? L"左侧" : i == 1 ? L"右侧" : L"隐藏", y - 21);
             fill(dc, box(114, y, 493, y + 46), panel, 5);
             if (layoutGroups[i].empty())
                 label(dc, L"拖到这里", box(114, y, 493, y + 46), muted, smallFont, DT_CENTER);
@@ -247,27 +235,26 @@ void drawSettings(HDC dc) {
             if (i == 0)
                 label(dc, L"文件名", box(x + 3, 80, x + 65, 109), muted, smallFont);
         }
-        tip(L"拖动图标排序或隐藏。右键托盘图标可随时打开设置。", 318);
         if (dragAction >= 0) {
             titleIcon(dc, dragAction, followPointer(dragIcon), accent, glyphs[dragAction]);
             label(dc, labels[dragAction], followPointer(dragLabel), accent, smallFont, DT_CENTER);
         }
         break;
     }
-    case 5:
-        toggle(26, L"记住窗口状态", 80, db.remember);
-        tip(L"下次恢复位置、大小、最大化和极简模式。", 116);
-        txt(L"开机自动启动", 159);
-        btn(27, regCmd.empty() ? L"启用自启动" : L"移除自启动", 383, 159, 110);
-        if (!regCmd.empty() && lower(regCmd) != lower(command()))
-            btn(28, L"改用当前路径", 258, 159, 120);
-        tip(L"仅当前用户生效。登录 Windows 后静默启动到托盘。", 198);
-        tip(regCmd.empty()        ? L"未启用"
-            : startupDisabled     ? L"系统已禁用，请在任务管理器中启用。"
-            : regCmd == command() ? L"已启用"
-                                  : L"当前指向其他位置",
-            225);
-        tip(L"移除启动项不会删除笔记或设置。", 268);
+    case OtherPrefs:
+        toggle(17, L"自动保存", 80, db.autosave);
+        fill(dc, box(114, 122, 493, 123), rule);
+        label(dc, db.dir.wstring(), box(114, 136, 380, 164), muted, smallFont);
+        btn(18, L"打开目录 ↗", 384, 136, 109);
+        fill(dc, box(114, 178, 493, 179), rule);
+        txt(L"登录 Windows 时启动", 192);
+        btn(27, regCmd.empty() ? L"启用自启动" : L"移除自启动", 383, 192, 110);
+        if (!regCmd.empty() && lower(regCmd) != lower(command())) {
+            tip(L"启动项指向其他位置", 232);
+            btn(28, L"改用当前路径", 359, 230, 134);
+        }
+        if (startupDisabled && !regCmd.empty())
+            tip(L"系统已禁用，请在任务管理器中启用。", 270);
         break;
     }
 }
@@ -317,29 +304,39 @@ void importFont() {
     layout();
 }
 void chooseTheme(int index) {
+    POINT view = viewportPosition();
     db.theme = index;
     palette();
-    applyFont();
+    // A palette change must not reflow paragraphs or reset scrollbars.
+    SendMessage(edit, EM_SETBKGNDCOLOR, 0, bg);
+    CHARFORMAT2W color{};
+    color.cbSize = sizeof(color);
+    color.dwMask = CFM_COLOR;
+    color.crTextColor = ink;
+    applyTextFormat(color);
+    restoreViewport(view);
+    invalidate(field);
+    paint();
     syncOverlay();
     invalidate(settings);
 }
+void recordKey(Key k);
 void settingAction(int id) {
+    if (id == 29 && record >= 0) {
+        recordKey({MOD_CONTROL | MOD_ALT, VK_SPACE});
+        return;
+    }
     if (id != 9 && id != 10)
         appearanceList.close();
     record = -1;
-    if (id >= 1 && id <= 6) {
-        settingPage = id - 1;
+    if (id >= navBase && id < navBase + TabCount) {
+        settingPage = id - navBase;
         checkStartup();
         invalidate(settings);
         return;
     }
     if (id == 0) {
         dismiss();
-        return;
-    }
-    if (id == 7) {
-        dismiss();
-        PostMessage(win, WM_APP + 10, 0, 0);
         return;
     }
     if (id == 9 || id == 10) {
@@ -371,6 +368,8 @@ void settingAction(int id) {
         mini();
         return;
     }
+    if (id == 30)
+        db.miniSnow = !db.miniSnow;
     if (id == 21)
         db.overrideAlpha = !db.overrideAlpha;
     if (id >= 22 && id <= 24)

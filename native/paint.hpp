@@ -53,10 +53,10 @@ void drawFrame(HDC dc, HWND h) {
                                        [dc](int x, int y, COLORREF c, int) { SetPixelV(dc, x, y, c); });
     }
 }
-void layout() {
+void layout(bool resizing) {
     int w = width(win), h = height(win), l = editLeft(), t = editTop();
     const int ew = px(max(1, w - l - 7)), eh = px(max(1, bottom() - t - 5));
-    MoveWindow(edit, px(l), px(t), ew, eh, TRUE);
+    resizeEditor(px(l), px(t), ew, eh, resizing);
     clipEditor();
     finder.arrange();
     if (slide > 0)
@@ -75,13 +75,27 @@ HFONT passFont;
 COLORREF passColor() {
     return alpha() < 70 ? ink : accent;
 }
+S titleName(const S &name) {
+    if (name.size() > 8 && name.compare(0, 4, L"未命名 ") == 0 &&
+        name.find_first_not_of(L"0123456789", 4) == name.size() - 4 &&
+        name.compare(name.size() - 4, 4, L".txt") == 0) {
+        S compact = name;
+        compact.erase(3, 1);
+        if (find(db.recent.begin(), db.recent.end(), compact) == db.recent.end())
+            return compact;
+    }
+    return name;
+}
 void header(HDC dc, int w) {
     titleText = {};
     passBounds = {};
     footerStatus = {};
     // The top strip remains draggable via WM_NCHITTEST.
-    if (db.mini)
+    if (db.mini) {
+        if (db.miniSnow && !pass)
+            button(dc, hits, 7, box(8, 5, 32, 24), S(1, glyphs[7]), true, icons, L"返回普通模式");
         return;
+    }
     fill(dc, box(6, 38, w - 6, 39), rule);
     int l = 8, r = w - 8;
     if (pass) {
@@ -104,8 +118,6 @@ void header(HDC dc, int w) {
             for (auto &n : db.group[side]) {
                 int id = action(n);
                 S hint = labels[id];
-                if (!id)
-                    hint += L"  " + db.keys[2].label();
                 if (id == 1 && hot[1])
                     hint += L"  " + db.keys[1].label();
                 if (id == 5 && IsZoomed(win))
@@ -120,82 +132,19 @@ void header(HDC dc, int w) {
         }
     }
     titleText = box(l + 5, 4, r - 3, 36);
-    label(dc, db.current, titleText, ink, boldFont);
+    label(dc, titleName(db.current), titleText, ink, titleFont);
 }
 // EM_POSFROMCHAR at the end of text can report the previous paragraph's
 // terminator. A collapsed TOM range resolves the empty paragraph itself,
 // including when focus has moved to the drawer or settings.
-bool insertionTop(int cp, LONG &y) {
-    static constexpr IID documentId{0x8cc497c0, 0xa1df, 0x11ce, {0x80, 0x98, 0, 0xaa, 0, 0x47, 0xbe, 0x5d}};
-    IUnknown *ole = nullptr;
-    SendMessage(edit, EM_GETOLEINTERFACE, 0, (LPARAM)&ole);
-    if (!ole)
-        return false;
-    ITextDocument *doc = nullptr;
-    HRESULT hr = ole->QueryInterface(documentId, reinterpret_cast<void **>(&doc));
-    ole->Release();
-    if (FAILED(hr) || !doc)
-        return false;
-    ITextRange *range = nullptr;
-    hr = doc->Range(cp, cp, &range);
-    doc->Release();
-    if (FAILED(hr) || !range)
-        return false;
-    LONG x = 0;
-    hr = range->GetPoint(tomStart | tomClientCoord, &x, &y);
-    range->Release();
-    return hr == S_OK;
-}
-int lineTop(int index) {
-    int cp = starts[index];
-    POINTL p{};
-    if (trailingBreak && index == int(starts.size()) - 1) {
-        if (insertionTop(cp, p.y))
-            return p.y;
-        // Fallback for a horizontally off-screen insertion point.
-        SendMessage(edit, EM_POSFROMCHAR, (WPARAM)&p, cp - 1);
-        HDC dc = GetDC(edit);
-        auto old = SelectObject(dc, body);
-        TEXTMETRIC metrics{};
-        GetTextMetrics(dc, &metrics);
-        SelectObject(dc, old);
-        ReleaseDC(edit, dc);
-        return p.y + metrics.tmHeight;
-    }
-    SendMessage(edit, EM_POSFROMCHAR, (WPARAM)&p, cp);
-    return p.y;
-}
-void drawLines(HDC dc) {
-    if (!db.numbers)
-        return;
-    int left = leftEdge(), x = editLeft() - 6, y = editTop();
-    fill(dc, box(x, top() + finder.space() + 5, x + 1, bottom() - 5), rule);
-    int line = SendMessage(edit, EM_GETFIRSTVISIBLELINE, 0, 0);
-    int pos = SendMessage(edit, EM_LINEINDEX, line, 0);
-    int i = int(upper_bound(starts.begin(), starts.end(), pos) - starts.begin()) - 1;
-    int last = SendMessage(edit, EM_LINEINDEX, line + height(win) / max(1, db.size - 2) + 5, 0);
-    int saved = SaveDC(dc);
-    IntersectClipRect(dc, px(left), px(y), px(x), px(bottom() - 5));
-    for (int n = max(0, i); n < int(starts.size()); n++) {
-        if (last >= 0 && starts[n] > last)
-            break;
-        int offset = lineTop(n);
-        if (offset > px(bottom() - y))
-            break;
-        RECT r = box(left, y, x - 9, y + max(15, db.size + 4));
-        r.top += offset;
-        r.bottom += offset;
-        label(dc, to_wstring(n + 1), r, muted, numberFont, DT_RIGHT);
-    }
-    RestoreDC(dc, saved);
-}
-void footer(HDC dc, int w, int h) {
+#include "lines.hpp"
+void footer(HDC dc, int w, int h, const LineLayout &rows) {
     if (db.mini) {
         if (dirty && !db.autosave)
             label(dc, status, box(10, h - 22, w - 10, h), accent, smallFont);
         return;
     }
-    int row = int(upper_bound(starts.begin(), starts.end(), caret) - starts.begin());
+    int row = rows.rowAt(caret) + 1;
     S info;
     if (w >= 400)
         info += L"第 " + to_wstring(row) + L" 行，第 " + to_wstring(caret - starts[row - 1] + 1) + L" 列    ";
@@ -239,7 +188,9 @@ void drawDrawer(HDC dc) {
         button(dc, hits, 13, box(r - 37, fy, r - 8, fy + 26), L"\uE711", false, icons);
     } else {
         int ay = y + (height(win) < 220 ? 6 : 8);
-        button(dc, hits, 10, box(r - 74, ay, r - 10, ay + 27), L"＋ 新建", true, smallFont);
+        button(dc, hits, 10, box(r - 74, ay, r - 10, ay + 27), L"", true, smallFont, L"新建笔记  Ctrl + N");
+        titleIcon(dc, 11, box(r - 69, ay, r - 47, ay + 27), accent, 0);
+        label(dc, L"新建", box(r - 46, ay, r - 15, ay + 27), accent, smallFont, DT_CENTER);
     }
     fill(dc,
          box(x + 11, fy - 2,
@@ -278,9 +229,10 @@ void drawMain(HDC dc) {
     floatingButtons.clear();
     drawFrame(dc, win);
     header(dc, w);
+    LineLayout rows;
     if (!finder.compact())
-        footer(dc, w, h);
-    drawLines(dc);
+        footer(dc, w, h, rows);
+    drawLines(dc, rows);
     drawTracks(dc);
     finder.draw(dc);
     drawDrawer(dc);
